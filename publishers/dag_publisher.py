@@ -7,6 +7,7 @@ import contextlib
 import os
 from utils import Logger, HeartbeatManager
 from utils.signals import defer_sigterm
+from utils.run_metrics import record_operation_result
 
 from publishers.base_publisher import BaseSupermarketDataPublisher
 
@@ -100,6 +101,8 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
 
                     # Mark operation as completed successfully
                     self.heartbeat.complete_operation(operation, success=True)
+                    # For the missed-run alerts in Grafana (#213)
+                    record_operation_result(self.app_folder, operation, success=True)
                     Logger.info("Done the operation=%s", operation)
 
                 except Exception as e:
@@ -111,6 +114,7 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
                         error_type=type(e).__name__,
                     )
                     Logger.error(f"Operation {operation} failed: {e}")
+                    record_operation_result(self.app_folder, operation, success=False)
                     failed.append(operation)
 
         if failed:

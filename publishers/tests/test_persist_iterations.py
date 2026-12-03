@@ -190,3 +190,22 @@ def test_in_process_iteration_records_alerts_too(publisher, tmp_path):
     publisher._execute_single_operation = execute
     publisher._execute_iteration("scraping")
     assert sent == ["🔴 Operation 'scraping' is failing (KeyError)."]
+
+
+def test_each_run_gets_a_run_id(publisher, tmp_path):
+    out = tmp_path / "run_id.txt"
+    publisher.iteration_command = _child(
+        f"""
+        import os
+        open({str(out)!r}, "w").write(os.environ["RUN_ID"])
+        """
+    )
+    publisher._execute_in_subprocess("scraping")
+    assert len(out.read_text()) == len("20261203T231700")
+
+
+def test_operation_results_reach_the_metrics_file(publisher, tmp_path):
+    publisher._execute_single_operation = lambda operation: None
+    publisher._execute_operations("scraping")
+    text = (tmp_path / "metrics" / "fetcher.prom").read_text(encoding="utf-8")
+    assert 'last_success_timestamp_seconds{operation="scraping"}' in text

@@ -15,8 +15,19 @@ def build_logger():
 
     if not logger.handlers:
         logger.setLevel(logging.DEBUG)  # set logger level
+        # In persist mode each iteration's child process gets RUN_ID (#213),
+        # and every line says which run it belongs to, so Grafana can show
+        # one run's log on its own, like a GitHub Actions run.
+        run_tag = ""
+        if os.getenv("RUN_ID"):
+            run_tag = (
+                f"[run={os.getenv('RUN_ID')} "
+                f"ops={os.getenv('OPERATION', '') or '-'}] "
+            )
         log_formatter = logging.Formatter(
-            "%(name)-12s %(asctime)s %(levelname)-8s %(filename)s:%(funcName)s %(message)s"
+            "%(name)-12s %(asctime)s %(levelname)-8s "
+            + run_tag.replace("%", "%%")
+            + "%(filename)s:%(funcName)s %(message)s"
         )
 
         # Console handler

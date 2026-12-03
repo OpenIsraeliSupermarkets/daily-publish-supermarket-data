@@ -167,8 +167,10 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
         # iteration's results to be read as its own.
         self.last_execution_time = self._now()
         self.heartbeat.reset()
-        env = dict(os.environ, OPERATION=operations)
-        Logger.info("Starting a child process for %s", operations)
+        # RUN_ID tags every log line of this run, for Grafana (#213).
+        run_id = self.last_execution_time.strftime("%Y%m%dT%H%M%S")
+        env = dict(os.environ, OPERATION=operations, RUN_ID=run_id)
+        Logger.info("Starting run %s for %s", run_id, operations)
         child = subprocess.Popen(
             self.iteration_command, env=env
         )  # pylint: disable=consider-using-with
