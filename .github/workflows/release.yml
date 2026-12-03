@@ -120,3 +120,12 @@ jobs:
     with:
       tag: ${{ needs.version.outputs.tag }}
     secrets: inherit
+
+  # Restart the persistent fetcher on the new release (#214). It waits for a
+  # running Kaggle publish to finish before it stops the old one.
+  deploy_fetcher:
+    needs: [version, release]
+    uses: ./.github/workflows/_prod_deploy_fetcher.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    secrets: inherit

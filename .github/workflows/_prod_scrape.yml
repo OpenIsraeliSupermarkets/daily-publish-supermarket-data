@@ -3,9 +3,9 @@
 
 name: Production | Scrape Itreation 
 # if you update 3 hour update the health too
-on: 
-  schedule:
-    - cron: '17 */3 * * *'
+# Not scheduled: the persistent fetcher on home-server does this (#214).
+# Run by hand only after stopping it (Deploy persistent fetcher, action=stop).
+on:
   workflow_dispatch:
 
 jobs:

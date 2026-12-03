@@ -62,6 +62,19 @@ services:
     container_name: data-fetcher
     depends_on:
       - mongodb
+    # One-shot runs (CI, manual workflows) keep the defaults. Persist mode on
+    # home-server (_prod_deploy_fetcher.yml, #214) sets restart to
+    # unless-stopped and a 6 h stop grace, so `docker stop` never cuts a
+    # Kaggle publish (the fetcher holds SIGTERM until it ends, #211).
+    restart: ${DATA_FETCHER_RESTART:-no}
+    stop_grace_period: ${DATA_FETCHER_STOP_GRACE:-60s}
+    # Docker keeps at most 5 x 50 MB of its output; the run logs live in
+    # Grafana (#213).
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     environment:
       - MONGODB_URI=mongodb://${MONGO_USERNAME}:${MONGO_PASSWORD}@${MONGO_URL}:${MONGO_PORT}/
       - OPERATION=${OPERATION}
@@ -84,6 +97,11 @@ services:
       - NUM_OF_PARSING_PROCESSES=${NUM_OF_PARSING_PROCESSES:-}
       - RE_DOWNLOAD_UNPARSED=${RE_DOWNLOAD_UNPARSED:-false}
       - SCRAPE_FILE_NAME_REGEX=${SCRAPE_FILE_NAME_REGEX:-}
+      # Persist mode (#212, #214); empty means the code's default.
+      - DISCORD_LOG_LEVEL=${DISCORD_LOG_LEVEL:-ERROR}
+      - RUN_ITERATIONS_IN_SUBPROCESS=${RUN_ITERATIONS_IN_SUBPROCESS:-}
+      - ALERT_ON_STATE_CHANGE=${ALERT_ON_STATE_CHANGE:-}
+      - LOG_FILE=${LOG_FILE-logging.log}
     volumes:
       - app_data:/usr/src/app/app_data
     networks:
