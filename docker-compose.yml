@@ -103,6 +103,46 @@ services:
           cpus: '2'
           memory: ${DATA_FETCHER_MEMORY_LIMIT:-4G}
 
+  # Grafana Alloy (#213): home-server's metrics, each fetcher operation's
+  # last success and failure, and the data-fetcher's log, to Grafana Cloud.
+  # Only with --profile monitoring; deployed by _prod_deploy_monitoring.yml.
+  alloy:
+    image: grafana/alloy:v1.21.3
+    container_name: alloy
+    hostname: alloy
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+    # The host is small: a hard cap, and a Go soft limit under it.
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    environment:
+      - GOMEMLIMIT=150MiB
+      - ALLOY_HOST_LABEL=${ALLOY_HOST_LABEL:-home-server}
+      - GRAFANA_CLOUD_PROM_URL=${GRAFANA_CLOUD_PROM_URL}
+      - GRAFANA_CLOUD_PROM_USER=${GRAFANA_CLOUD_PROM_USER}
+      - GRAFANA_CLOUD_WRITE_TOKEN=${GRAFANA_CLOUD_WRITE_TOKEN}
+      - GRAFANA_CLOUD_LOKI_URL=${GRAFANA_CLOUD_LOKI_URL}
+      - GRAFANA_CLOUD_LOKI_USER=${GRAFANA_CLOUD_LOKI_USER}
+      - GRAFANA_CLOUD_LOGS_WRITE_TOKEN=${GRAFANA_CLOUD_LOGS_WRITE_TOKEN}
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      # The fetcher's metrics textfile (app_data/metrics), read-only
+      - app_data:/app_data:ro
+      # Host counters (node exporter)
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+      # Per-container counters and the data-fetcher's log, through Docker
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/var/lib/docker:ro
+
 volumes:
   mongo-data:
     driver: local

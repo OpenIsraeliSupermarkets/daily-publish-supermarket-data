@@ -1,0 +1,167 @@
+// Grafana Alloy on home-server (#213): what the data-fetcher does, sent to
+// the same Grafana Cloud stack as supermarket-pipeline's prod host.
+//
+// What it sends:
+//   - metrics: host memory, swap, OOM kills, disk and load; memory, CPU and
+//     start time per container; and when each fetcher operation last
+//     succeeded and failed (app_data/metrics/fetcher.prom). About 80 series.
+//   - logs: the data-fetcher container's output, kept 14 days in Grafana
+//     Cloud (free tier: 50 GB a month). Each line of a persist-mode run
+//     starts with "[run=<id> ops=<operations>]"; "run" becomes structured
+//     metadata, so one run's log can be shown on its own:
+//         {host="home-server", container="data-fetcher"} | run="20261203T231700"
+//
+// The host part is the same as supermarket-pipeline's observability/config.alloy,
+// so the two hosts share one dashboard, told apart by the "host" label.
+// Settings from the environment:
+//   ALLOY_HOST_LABEL        the "host" label (default "home-server")
+//   GRAFANA_CLOUD_PROM_*    metrics push (URL, user, token)
+//   GRAFANA_CLOUD_LOKI_*    logs push (URL, user, token)
+
+// Step 1: the host's counters, and the fetcher's textfile with each
+// operation's last success and failure (utils/run_metrics.py).
+prometheus.exporter.unix "host" {
+	procfs_path = "/host/proc"
+	sysfs_path  = "/host/sys"
+	rootfs_path = "/rootfs"
+
+	set_collectors = ["meminfo", "vmstat", "filesystem", "loadavg", "textfile"]
+
+	filesystem {
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs)$"
+		mount_points_exclude = "^/(dev|proc|run|sys|var/lib/docker/.+)($|/)"
+	}
+
+	textfile {
+		directory = "/app_data/metrics"
+	}
+}
+
+// Step 2: each container's counters (cAdvisor), found through the Docker socket.
+prometheus.exporter.cadvisor "containers" {
+	docker_host            = "unix:///var/run/docker.sock"
+	docker_only            = true
+	store_container_labels = false
+	enabled_metrics        = ["cpu", "memory"]
+}
+
+// Step 3: scrape both once a minute.
+prometheus.scrape "host" {
+	targets         = prometheus.exporter.unix.host.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.keep_needed.receiver]
+}
+
+prometheus.scrape "containers" {
+	targets         = prometheus.exporter.cadvisor.containers.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.keep_needed.receiver]
+}
+
+// Step 4: keep only what the alerts and the dashboard use.
+prometheus.relabel "keep_needed" {
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|node_memory_(MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_vmstat_oom_kill|node_filesystem_(avail|size)_bytes|node_load(1|5)|container_(memory_working_set_bytes|spec_memory_limit_bytes|cpu_usage_seconds_total|start_time_seconds)|fetcher_operation_last_(success|failure)_timestamp_seconds"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__name__", "name"]
+		regex         = "container_.+;"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "id|image|cpu"
+		action = "labeldrop"
+	}
+
+	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+// Step 5: push the metrics, labelled host="home-server".
+prometheus.remote_write "grafana_cloud" {
+	endpoint {
+		url = sys.env("GRAFANA_CLOUD_PROM_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_CLOUD_PROM_USER")
+			password = sys.env("GRAFANA_CLOUD_WRITE_TOKEN")
+		}
+	}
+
+	external_labels = {
+		host = coalesce(sys.env("ALLOY_HOST_LABEL"), "home-server"),
+	}
+}
+
+// Step 6: the data-fetcher's log, from Docker. Only that container: the API
+// and Mongo logs stay on the host.
+discovery.docker "containers" {
+	host = "unix:///var/run/docker.sock"
+
+	filter {
+		name   = "name"
+		values = ["data-fetcher"]
+	}
+}
+
+discovery.relabel "fetcher" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+loki.source.docker "fetcher" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.fetcher.output
+	forward_to = [loki.process.fetcher.receiver]
+}
+
+// Step 7: read the run id and operations at the start of each line. "ops"
+// (a few values) is a label; "run" (one per iteration) is structured
+// metadata, so it doesn't add a stream per run. DEBUG lines are dropped.
+loki.process "fetcher" {
+	stage.regex {
+		expression = "\\[run=(?P<run>\\S+) ops=(?P<ops>[^\\]]+)\\]"
+	}
+
+	stage.labels {
+		values = {
+			ops = "",
+		}
+	}
+
+	stage.structured_metadata {
+		values = {
+			run = "",
+		}
+	}
+
+	stage.drop {
+		expression = " DEBUG "
+	}
+
+	forward_to = [loki.write.grafana_cloud.receiver]
+}
+
+// Step 8: push the logs, labelled host="home-server".
+loki.write "grafana_cloud" {
+	endpoint {
+		url = sys.env("GRAFANA_CLOUD_LOKI_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_CLOUD_LOKI_USER")
+			password = sys.env("GRAFANA_CLOUD_LOGS_WRITE_TOKEN")
+		}
+	}
+
+	external_labels = {
+		host = coalesce(sys.env("ALLOY_HOST_LABEL"), "home-server"),
+	}
+}

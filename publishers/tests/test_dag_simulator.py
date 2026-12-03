@@ -14,13 +14,14 @@ class TestSupermarketDataPublisher:
     """Test class for SupermarketDataPublisher."""
 
     @pytest.fixture
-    def mock_publisher(self):
+    def mock_publisher(self, tmp_path):
         """Create a mock publisher instance for testing."""
+        # A fresh folder per test: the publisher keeps state on disk (#211).
         return SupermarketDataPublisher(
             long_term_db_target=Mock(),
             short_term_db_target=Mock(),
             number_of_scraping_processes=2,
-            app_folder="test_app",
+            app_folder=str(tmp_path),
             data_folder="test_data",
             outputs_folder="test_outputs",
             status_folder="test_status",
