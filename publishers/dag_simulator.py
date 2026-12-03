@@ -4,6 +4,8 @@ Provides scheduling and execution of tasks at specified times.
 """
 
 from utils import Logger
+import json
+import os
 import time
 import datetime
 import schedule
@@ -58,6 +60,38 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
     def _now(self):
         return datetime.datetime.now()
 
+    # The day the final operations last ran, kept on disk so a restart does not
+    # forget it (#211). In memory, a restart after midnight reset
+    # last_execution_time, and that day's publish never ran.
+    FINAL_OPERATIONS_STATE_FILE = "final_operations_state.json"
+
+    def _final_operations_state_path(self):
+        return os.path.join(self.app_folder, self.FINAL_OPERATIONS_STATE_FILE)
+
+    def _last_final_operations_date(self):
+        """The date the final operations last ran, or None when it was never
+        recorded or the file can't be read."""
+        try:
+            with open(self._final_operations_state_path(), "r", encoding="utf-8") as f:
+                return datetime.date.fromisoformat(json.load(f)["last_date"])
+        except FileNotFoundError:
+            return None
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            Logger.error("Can't read the final operations state: %s", e)
+            return None
+
+    def _record_final_operations(self):
+        """Write today's date as the last day the final operations ran,
+        atomically, so a crash never leaves half a file."""
+        path = self._final_operations_state_path()
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        when = self._now()
+        state = {"last_date": when.date().isoformat(), "recorded_at": when.isoformat()}
+        tmp_path = path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(tmp_path, path)
+
     def _execute_operations(self, operations):
         try:
             self.last_execution_time = self._now()
@@ -69,6 +103,15 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
     def _should_execute_final_operations(self, should_execute_final_operations):
         """Return True if the repeat condition is met"""
         if should_execute_final_operations == "EOD":
+            # Step 1: once the final operations ran on some day, run them
+            # again on the first iteration of a later day, even after a
+            # restart (#211).
+            last_final_date = self._last_final_operations_date()
+            if last_final_date is not None:
+                return last_final_date < self._now().date()
+            # Step 2: never recorded (a fresh install): wait for the first
+            # iteration that crosses midnight, so a deploy at noon doesn't
+            # publish half a day.
             return (
                 self.last_execution_time
                 and self.last_execution_time.date() < self._now().date()
@@ -139,6 +182,10 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
             Logger.info(f"Executing final operations")
             if final_operations:
                 self._execute_operations(final_operations)
+                # Recorded whatever the result: a failed publish still cleans
+                # the source data, so there is nothing to retry until the next
+                # day (decision 122).
+                self._record_final_operations()
                 Logger.info(
                     f"Waiting {second_to_wait_after_final_operations} seconds after final operations"
                 )
