@@ -24,10 +24,13 @@ def build_logger():
         console_handler.setFormatter(log_formatter)
         logger.addHandler(console_handler)
 
-        # File handler
-        file_handler = logging.FileHandler("logging.log")
-        file_handler.setFormatter(log_formatter)
-        logger.addHandler(file_handler)
+        # File handler. LOG_FILE="" turns it off: in persist mode the container
+        # lives for weeks and Docker already keeps (and rotates) stdout (#214).
+        log_file = os.getenv("LOG_FILE", "logging.log")
+        if log_file:
+            file_handler = logging.FileHandler(log_file)
+            file_handler.setFormatter(log_formatter)
+            logger.addHandler(file_handler)
 
         # Discord handler (optional)
         discord_webhook_url = os.getenv("DISCORD_WEBHOOK_URL", None)
