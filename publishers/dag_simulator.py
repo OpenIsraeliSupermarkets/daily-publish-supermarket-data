@@ -4,8 +4,11 @@ Provides scheduling and execution of tasks at specified times.
 """
 
 from utils import Logger
+from utils.alerts import OperationStateAlerts
 import json
 import os
+import signal
+import subprocess
 import time
 import datetime
 import schedule
@@ -37,7 +40,18 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
         when_date=None,
         re_download_unparsed=False,
         file_name_regex=None,
+        iteration_command=None,
+        alert_on_state_change=False,
     ):
+        """
+        iteration_command: when set (persist mode, #212), `run` starts this
+            command once per iteration, with OPERATION set to that iteration's
+            operations, instead of running them in this process. Each
+            iteration then starts with a fresh process, and its memory is
+            freed when it ends.
+        alert_on_state_change: after each iteration of `run`, send a Discord
+            alert when an operation starts failing or recovers (#212).
+        """
         super().__init__(
             number_of_scraping_processes=number_of_scraping_processes,
             number_of_parseing_processs=number_of_parseing_processs,
@@ -56,6 +70,10 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
         )
         self.executed_jobs = 0
         self.last_execution_time = None
+        self.iteration_command = iteration_command
+        self.alerts = (
+            OperationStateAlerts(app_folder) if alert_on_state_change else None
+        )
 
     def _now(self):
         return datetime.datetime.now()
@@ -99,6 +117,98 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
         finally:
             self.executed_jobs += 1
             Logger.info(f"Done {operations}")
+
+    def _execute_iteration(self, operations):
+        """One iteration of `run`: in a fresh process when `iteration_command`
+        is set, otherwise in this process. Then alert on state changes.
+
+        Returns the operations that failed.
+        """
+        if self.iteration_command:
+            failed, results = self._execute_in_subprocess(operations)
+        else:
+            failed = self._execute_operations(operations)
+            results = None
+            if self.alerts is not None:
+                results = {op: None for op in operations.split(",")}
+                results.update(self._failed_error_types(failed))
+        if self.alerts is not None:
+            self.alerts.record(results)
+        return failed
+
+    def _failed_error_types(self, failed):
+        """Map each failed operation to its exception type, from the heartbeat."""
+        operations = (
+            self.heartbeat._read_heartbeat().get(  # pylint: disable=protected-access
+                "operations", {}
+            )
+        )
+        return {
+            op: (operations.get(op, {}).get("error_type") or "Exception")
+            for op in failed
+        }
+
+    def _execute_in_subprocess(self, operations):
+        """Run `operations` in a child process and read the result back.
+
+        The child is main.py in one-shot mode (OPERATION set), the same run
+        the GitHub workflows did. It writes each operation's result to the
+        shared heartbeat file. A SIGTERM to this process is passed on to the
+        child, which finishes a publish before it exits (#211); this process
+        waits for it, then exits too.
+
+        Returns (failed operations, {operation: None or error type}). When the
+        child died before recording an operation (OOM kill, stall exit), that
+        operation counts as failed with error type ExitCode<n>. After a
+        SIGTERM, nothing is returned: the process is exiting.
+        """
+        # Step 1: start the child with this iteration's operations, from a
+        # fresh heartbeat, so a child that dies at once can't leave the last
+        # iteration's results to be read as its own.
+        self.last_execution_time = self._now()
+        self.heartbeat.reset()
+        env = dict(os.environ, OPERATION=operations)
+        Logger.info("Starting a child process for %s", operations)
+        child = subprocess.Popen(
+            self.iteration_command, env=env
+        )  # pylint: disable=consider-using-with
+
+        # Step 2: wait for it. On SIGTERM, stop the child and wait for it.
+        try:
+            exit_code = child.wait()
+        except BaseException:
+            if child.poll() is None:
+                child.send_signal(signal.SIGTERM)
+                child.wait()
+            raise
+        finally:
+            self.executed_jobs += 1
+
+        # Step 3: read each operation's result from the heartbeat.
+        recorded = (
+            self.heartbeat._read_heartbeat().get(  # pylint: disable=protected-access
+                "operations", {}
+            )
+        )
+        results = {}
+        for operation in operations.split(","):
+            entry = recorded.get(operation, {})
+            if entry.get("status") == "success":
+                results[operation] = None
+            elif entry.get("status") == "failed":
+                results[operation] = entry.get("error_type") or "Exception"
+            else:
+                # Never finished: the child was killed while running it, or
+                # before it started.
+                results[operation] = f"ExitCode{exit_code}"
+        failed = [op for op, error in results.items() if error is not None]
+        Logger.info(
+            "Child process for %s exited with %s; failed: %s",
+            operations,
+            exit_code,
+            ",".join(failed) or "none",
+        )
+        return failed, results
 
     def _should_execute_final_operations(self, should_execute_final_operations):
         """Return True if the repeat condition is met"""
@@ -165,7 +275,7 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
 
                 # execute operations
                 Logger.info(f"Executing operations")
-                self._execute_operations(operations)
+                self._execute_iteration(operations)
 
                 # check if final operations should be executed
                 if self._should_execute_final_operations(
@@ -181,7 +291,7 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
 
             Logger.info(f"Executing final operations")
             if final_operations:
-                self._execute_operations(final_operations)
+                self._execute_iteration(final_operations)
                 # Recorded whatever the result: a failed publish still cleans
                 # the source data, so there is nothing to retry until the next
                 # day (decision 122).

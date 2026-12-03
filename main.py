@@ -10,6 +10,7 @@ import sys
 import datetime
 from utils import now
 from utils import Logger, exit_cleanly_on_sigterm, use_forkserver
+from utils.alerts import OperationStateAlerts
 import datetime
 import pytz
 
@@ -46,6 +47,14 @@ def _process_count_from_env(name, default):
     if value < 1:
         raise ValueError(f"{name} must be >= 1, but got {value}")
     return value
+
+
+def _flag_from_env(name, default):
+    """A true/false setting from the environment; unset or empty is `default`."""
+    raw = os.environ.get(name, "").strip().lower()
+    if raw == "":
+        return default
+    return raw in ("1", "true", "yes")
 
 
 def processing_settings_from_env():
@@ -170,6 +179,14 @@ if __name__ == "__main__":
         sys.exit(1 if failed else 0)
     else:
         Logger.info(f"Running publisher")
+        # Persist mode (#212): each iteration runs as a fresh one-shot
+        # main.py, so its memory is freed when it ends, and Discord hears
+        # about an operation only when it starts failing or recovers. Set
+        # DISCORD_LOG_LEVEL=CRITICAL so per-run errors don't reach it too.
+        if _flag_from_env("RUN_ITERATIONS_IN_SUBPROCESS", True):
+            publisher.iteration_command = [sys.executable, os.path.abspath(__file__)]
+        if _flag_from_env("ALERT_ON_STATE_CHANGE", True):
+            publisher.alerts = OperationStateAlerts(os.environ["APP_DATA_PATH"])
         publisher.run(
             second_to_wait_between_opreation=second_to_wait_between_opreation,
             second_to_wait_after_final_operations=second_to_wait_after_final_operations,

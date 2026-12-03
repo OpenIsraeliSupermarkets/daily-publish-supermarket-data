@@ -40,8 +40,12 @@ def build_logger():
                     avatar_url="https://cdn-icons-png.flaticon.com/512/3081/3081840.png",
                 )
                 discord_handler.setFormatter(discord_formatter)
-                # Only log ERROR and CRITICAL messages to Discord to avoid spam
-                discord_handler.setLevel(logging.ERROR)
+                # Only log ERROR and CRITICAL messages to Discord to avoid spam.
+                # Persist mode sets DISCORD_LOG_LEVEL=CRITICAL: there, failures
+                # reach Discord once per state change instead (#212).
+                discord_handler.setLevel(
+                    os.getenv("DISCORD_LOG_LEVEL", "ERROR").strip().upper()
+                )
                 logger.addHandler(discord_handler)
                 logger.info("Discord logging handler enabled")
             except Exception as e:
