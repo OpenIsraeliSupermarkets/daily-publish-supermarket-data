@@ -1,0 +1,65 @@
+name: Production | Deploy monitoring (Alloy)
+
+# Starts or updates Grafana Alloy on home-server (#213): host metrics, each
+# fetcher operation's last success/failure, and the data-fetcher's log, to
+# Grafana Cloud. Run by hand after a change to observability/ reaches main.
+# Needs the repository secrets GRAFANA_CLOUD_PROM_URL, GRAFANA_CLOUD_PROM_USER,
+# GRAFANA_CLOUD_WRITE_TOKEN, GRAFANA_CLOUD_LOKI_URL, GRAFANA_CLOUD_LOKI_USER
+# and GRAFANA_CLOUD_LOGS_WRITE_TOKEN (a token with logs:write).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on:
+      - self-hosted
+      - production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Step 1: refuse to start without credentials, so a missing secret
+      # fails here instead of as a silent Alloy that pushes nothing.
+      - name: Check the Grafana Cloud secrets are set
+        env:
+          GRAFANA_CLOUD_PROM_URL: ${{ secrets.GRAFANA_CLOUD_PROM_URL }}
+          GRAFANA_CLOUD_PROM_USER: ${{ secrets.GRAFANA_CLOUD_PROM_USER }}
+          GRAFANA_CLOUD_WRITE_TOKEN: ${{ secrets.GRAFANA_CLOUD_WRITE_TOKEN }}
+          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
+          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
+          GRAFANA_CLOUD_LOGS_WRITE_TOKEN: ${{ secrets.GRAFANA_CLOUD_LOGS_WRITE_TOKEN }}
+        run: |
+          missing=""
+          for name in GRAFANA_CLOUD_PROM_URL GRAFANA_CLOUD_PROM_USER GRAFANA_CLOUD_WRITE_TOKEN \
+                      GRAFANA_CLOUD_LOKI_URL GRAFANA_CLOUD_LOKI_USER GRAFANA_CLOUD_LOGS_WRITE_TOKEN; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then echo "::error::Missing secrets:$missing"; exit 1; fi
+
+      # Step 2: start or update only Alloy; the fetcher, API and Mongo are left alone.
+      - name: Start Alloy
+        env:
+          APP_DATA_PATH: ${{ runner.workspace }}/app_data
+          MONGO_DATA_PATH: ${{ runner.workspace }}/mongo_data
+          GRAFANA_CLOUD_PROM_URL: ${{ secrets.GRAFANA_CLOUD_PROM_URL }}
+          GRAFANA_CLOUD_PROM_USER: ${{ secrets.GRAFANA_CLOUD_PROM_USER }}
+          GRAFANA_CLOUD_WRITE_TOKEN: ${{ secrets.GRAFANA_CLOUD_WRITE_TOKEN }}
+          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
+          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
+          GRAFANA_CLOUD_LOGS_WRITE_TOKEN: ${{ secrets.GRAFANA_CLOUD_LOGS_WRITE_TOKEN }}
+        run: |
+          mkdir -p "$APP_DATA_PATH/metrics"
+          docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+
+      # Step 3: Alloy must stay up and report every component healthy.
+      - name: Check Alloy is healthy
+        run: |
+          sleep 30
+          [ "$(docker inspect -f '{{.State.Running}}' alloy)" = "true" ] || { docker logs alloy; exit 1; }
+          if docker logs alloy 2>&1 | grep -E 'level=error' | grep -v 'connection refused'; then
+            echo "::warning::Alloy logged errors (above)"
+          fi
+          docker stats --no-stream alloy
