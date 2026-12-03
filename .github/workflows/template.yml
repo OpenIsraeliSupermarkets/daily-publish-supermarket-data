@@ -91,6 +91,16 @@ jobs:
     - name: Make sure Mongo UP
       run: docker compose up -d mongodb 
 
+    # The persistent fetcher (#214) owns data-fetcher; a one-shot run would
+    # replace it mid-run. Stop it first with "Production | Deploy persistent
+    # fetcher" (action=stop), then run deploy again when done.
+    - name: Refuse while the persistent fetcher runs
+      run: |
+        if [ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' data-fetcher 2>/dev/null)" = "true unless-stopped" ]; then
+          echo "::error::The persistent data-fetcher is running. Run 'Production | Deploy persistent fetcher' with action=stop first, and with action=deploy afterwards."
+          exit 1
+        fi
+
     # --force-recreate: never attach to a data-fetcher left running by a cancelled run.
     # --no-deps: Mongo is already up; don't recreate it too.
     # The step timeout stays under the 6 h job limit so the cleanup below gets to run.

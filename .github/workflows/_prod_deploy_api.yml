@@ -52,8 +52,10 @@ jobs:
       - name: Pull released API image
         run: docker compose pull api
 
-      - name: Stoping Old Container
-        run: docker compose down --remove-orphans
+      # Stop only the API: `down --remove-orphans` would also stop the
+      # persistent data-fetcher and Mongo (#214).
+      - name: Stop the old API
+        run: docker compose rm --stop --force api
 
       - name: Make sure folders exists
         run: |-

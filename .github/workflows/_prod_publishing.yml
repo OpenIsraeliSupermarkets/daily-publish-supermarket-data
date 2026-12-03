@@ -3,9 +3,9 @@
 
 name: Production | Publishing 
 
-on: 
-  schedule:
-    - cron: '17 21 * * *'
+# Not scheduled: the persistent fetcher on home-server does this (#214).
+# Run by hand only after stopping it (Deploy persistent fetcher, action=stop).
+on:
   workflow_dispatch:
     
 jobs:
