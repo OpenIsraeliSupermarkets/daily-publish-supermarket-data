@@ -3,21 +3,16 @@ Interface for executing DAG-like operations for supermarket data publishing.
 This module provides a class that supports running a sequence of operations.
 """
 
-import contextlib
 import os
 from utils import Logger, HeartbeatManager
-from utils.signals import defer_sigterm
 
 from publishers.base_publisher import BaseSupermarketDataPublisher
 
 
-# Operations a SIGTERM must not cut halfway (#211): a Kaggle upload and the
-# cleanup after it. The process exits as soon as such an operation ends. Every
-# other operation stops at once; they pick up where they left off on restart
-# (the scraper and parser skip finished files, the push cache keeps progress).
-UNINTERRUPTIBLE_OPERATIONS = frozenset(
-    {"publishing", "upload_compose", "upload_no_compose", "clean_all_source_data"}
-)
+# Operations that upload to Kaggle. When one of them fails, a later
+# clean_all_source_data in the same DAG is skipped, so the data stays for the
+# next try (#211).
+PUBLISH_OPERATIONS = frozenset({"publishing", "upload_compose", "upload_no_compose"})
 
 
 class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
@@ -83,35 +78,38 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
         for operation in operations.split(","):
             Logger.info(f"DAG is {operations} starting the operation=%s", operation)
 
+            # Never clean the source data after a failed publish: it is what
+            # the next try uploads (#211).
+            if operation == "clean_all_source_data" and PUBLISH_OPERATIONS & set(
+                failed
+            ):
+                Logger.error(
+                    "Skipping clean_all_source_data: the publish failed, so the "
+                    "data is kept for the next try"
+                )
+                continue
+
             # Mark operation as started in heartbeat
             self.heartbeat.start_operation(operation)
 
-            # Hold a SIGTERM until an upload or its cleanup is done, and its
-            # result is in the heartbeat (#211)
-            guard = (
-                defer_sigterm(operation)
-                if operation in UNINTERRUPTIBLE_OPERATIONS
-                else contextlib.nullcontext()
-            )
-            with guard:
-                try:
-                    # Execute the operation
-                    self._execute_single_operation(operation)
+            try:
+                # Execute the operation
+                self._execute_single_operation(operation)
 
-                    # Mark operation as completed successfully
-                    self.heartbeat.complete_operation(operation, success=True)
-                    Logger.info("Done the operation=%s", operation)
+                # Mark operation as completed successfully
+                self.heartbeat.complete_operation(operation, success=True)
+                Logger.info("Done the operation=%s", operation)
 
-                except Exception as e:
-                    # Mark operation as failed
-                    self.heartbeat.complete_operation(
-                        operation,
-                        success=False,
-                        error=str(e),
-                        error_type=type(e).__name__,
-                    )
-                    Logger.error(f"Operation {operation} failed: {e}")
-                    failed.append(operation)
+            except Exception as e:
+                # Mark operation as failed
+                self.heartbeat.complete_operation(
+                    operation,
+                    success=False,
+                    error=str(e),
+                    error_type=type(e).__name__,
+                )
+                Logger.error(f"Operation {operation} failed: {e}")
+                failed.append(operation)
 
         if failed:
             Logger.error(

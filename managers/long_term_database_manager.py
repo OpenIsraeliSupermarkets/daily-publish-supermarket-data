@@ -37,6 +37,7 @@ class LongTermDatasetManager:
         quality_folder=None,
         enabled_scrapers=None,
         enabled_file_types=None,
+        run_id=None,
     ):
         """
         Initialize the LongTermDatasetManager.
@@ -47,8 +48,11 @@ class LongTermDatasetManager:
             long_term_db_target (class): Class to use for remote database management
             enabled_scrapers (list, optional): List of enabled scrapers
             enabled_file_types (list, optional): List of enabled file types
+            run_id (str, optional): Put in the version message, so the version
+                can be matched to the publish that made it (#211, #220)
         """
         self.when = now()
+        self.run_id = run_id
         self.enabled_scrapers = (
             "ALL" if not enabled_scrapers else ",".join(enabled_scrapers)
         )
@@ -154,12 +158,19 @@ class LongTermDatasetManager:
         }
         try:
             self.remote_database_manager.upload_to_dataset(
-                message=f"Update-Time: {self.when}, Scrapers:{self.enabled_scrapers}, Files:{self.enabled_file_types}",
+                message=self._version_message(),
                 **resources,
             )
         except Exception as e:
             Logger.critical(f"Error uploading file: {e}")
             raise ValueError(f"Error uploading file: {e}")
+
+    def _version_message(self):
+        """The Kaggle version notes; they start with the run id when there is one."""
+        message = f"Update-Time: {self.when}, Scrapers:{self.enabled_scrapers}, Files:{self.enabled_file_types}"
+        if self.run_id:
+            message = f"Run: {self.run_id}, {message}"
+        return message
 
     def clean(self):
         """

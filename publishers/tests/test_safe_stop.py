@@ -1,9 +1,11 @@
-"""A stop or a restart never breaks a run (#211).
+"""Every step is safe to stop, and a publish is tracked on disk (#211).
 
-- A SIGTERM during an upload or its cleanup waits until it ends; during any
-  other operation it stops at once, as before.
-- The day the final operations last ran is kept on disk, so a restart after
-  midnight still publishes that day.
+- A SIGTERM exits at once, in any operation: each step is safe to kill (the
+  scraper writes dumps atomically, the parser journals its CSV appends).
+- The source data is cleaned only after the Kaggle upload returned OK. A
+  failed or cut publish keeps the data and runs again.
+- The day of the last finished upload is kept on disk, so a restart after
+  midnight still publishes that day, once.
 """
 
 import datetime
@@ -14,8 +16,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from managers.long_term_database_manager import LongTermDatasetManager
 from publishers.dag_simulator import SupermarketDataPublisher
-from utils.signals import defer_sigterm, exit_cleanly_on_sigterm
+from utils.publish_state import PublishState
+from utils.signals import exit_cleanly_on_sigterm
 
 
 @pytest.fixture
@@ -43,134 +47,147 @@ def _send_sigterm():
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-def _heartbeat(publisher):
-    with open(publisher.heartbeat.heartbeat_path, encoding="utf-8") as f:
-        return json.load(f)
+# --- SIGTERM exits at once ----------------------------------------------------
 
 
-# --- SIGTERM ---------------------------------------------------------------
+@pytest.mark.parametrize("operation", ["scraping", "converting", "publishing"])
+def test_sigterm_stops_at_once_in_any_operation(publisher, sigterm_exits, operation):
+    calls = []
 
-
-def test_defer_sigterm_finishes_the_block_then_exits(sigterm_exits):
-    done = []
-    with pytest.raises(SystemExit) as exit_info:
-        with defer_sigterm("test"):
+    def execute(op):
+        calls.append(op)
+        if op == operation:
             _send_sigterm()
-            done.append("rest of the block")
-    assert done == ["rest of the block"]
-    assert exit_info.value.code == 128 + signal.SIGTERM
+            calls.append("not reached")
 
+    publisher._execute_single_operation = execute
 
-def test_defer_sigterm_without_a_signal_changes_nothing(sigterm_exits):
-    with defer_sigterm("test"):
-        pass
-    # The usual handler is back: a SIGTERM now exits at once.
     with pytest.raises(SystemExit):
-        _send_sigterm()
+        publisher._execute_operations(f"{operation},clean_all_source_data")
+
+    assert calls == [operation]
 
 
-def test_sigterm_during_publishing_waits_for_it_and_records_it(
-    publisher, sigterm_exits
-):
+# --- clean only after a successful upload ------------------------------------
+
+
+def test_successful_publish_records_uploaded_then_cleans(publisher):
+    order = []
+    publisher._upload_to_kaggle = lambda run_id=None: order.append(
+        ("upload", PublishState(publisher.app_folder).status())
+    )
+    publisher._clean_all_source_data = lambda: order.append(
+        ("clean", PublishState(publisher.app_folder).status())
+    )
+
+    publisher._upload_and_clean()
+
+    # The state says "uploading" during the upload, "uploaded" before the clean.
+    assert order == [("upload", "uploading"), ("clean", "uploaded")]
+
+
+def test_failed_upload_keeps_the_data_and_the_state(publisher):
+    publisher._upload_to_kaggle = Mock(side_effect=ValueError("Kaggle 500"))
+    publisher._clean_all_source_data = Mock()
+
+    with pytest.raises(ValueError):
+        publisher._upload_and_clean()
+
+    publisher._clean_all_source_data.assert_not_called()
+    assert PublishState(publisher.app_folder).was_cut()
+
+
+def test_clean_after_a_failed_publish_is_skipped_in_the_dag(publisher):
     calls = []
 
     def execute(operation):
         calls.append(operation)
         if operation == "publishing":
-            _send_sigterm()
-            calls.append("publishing finished")
+            raise ValueError("Kaggle 500")
 
     publisher._execute_single_operation = execute
 
-    with pytest.raises(SystemExit):
-        publisher._execute_operations("publishing,clean_all_source_data")
+    failed = publisher.run("publishing,clean_all_source_data")
 
-    # Publishing ran to the end and is in the heartbeat; nothing after it ran.
-    assert calls == ["publishing", "publishing finished"]
-    assert _heartbeat(publisher)["operations"]["publishing"]["status"] == "success"
+    assert calls == ["publishing"]
+    assert failed == ["publishing"]
 
 
-def test_sigterm_during_scraping_stops_at_once(publisher, sigterm_exits):
+def test_clean_after_a_good_publish_still_runs(publisher):
     calls = []
-
-    def execute(operation):
-        calls.append(operation)
-        if operation == "scraping":
-            _send_sigterm()
-            calls.append("scraping finished")
-
-    publisher._execute_single_operation = execute
-
-    with pytest.raises(SystemExit):
-        publisher._execute_operations("scraping,converting")
-
-    assert calls == ["scraping"]
+    publisher._execute_single_operation = calls.append
+    publisher.run("publishing,clean_all_source_data")
+    assert calls == ["publishing", "clean_all_source_data"]
 
 
-# --- final operations after a restart ---------------------------------------
+def test_the_run_id_is_in_the_kaggle_version_message():
+    manager = LongTermDatasetManager(
+        outputs_folder="out",
+        long_term_db_target=Mock(),
+        scraping_status_folder="s",
+        converting_status_folder="c",
+        run_id="20261204T001700",
+    )
+    assert manager._version_message().startswith("Run: 20261204T001700, ")
 
 
-def _write_state(publisher, day):
-    with open(publisher._final_operations_state_path(), "w", encoding="utf-8") as f:
-        json.dump({"last_date": day.isoformat()}, f)
+# --- when the final operations run (EOD) --------------------------------------
+
+
+def _write_state(publisher, **state):
+    with open(PublishState(publisher.app_folder).path, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+
+
+def _eod_at(publisher, now):
+    with patch.object(publisher, "_now", return_value=now):
+        return publisher._should_execute_final_operations("EOD")
+
+
+def test_cut_publish_runs_again_at_once(publisher):
+    _write_state(publisher, day="2026-12-03", run_id="x", status="uploading")
+    publisher.last_execution_time = datetime.datetime(2026, 12, 3, 12, 0)
+    assert _eod_at(publisher, datetime.datetime(2026, 12, 3, 12, 30))
 
 
 def test_restart_after_midnight_still_publishes(publisher):
-    # Restarted on Dec 3; the final operations last ran on Dec 2.
-    _write_state(publisher, datetime.date(2026, 12, 2))
+    _write_state(publisher, day="2026-12-02", run_id="x", status="uploaded")
     publisher.last_execution_time = datetime.datetime(2026, 12, 3, 0, 20)
-    with patch.object(
-        publisher, "_now", return_value=datetime.datetime(2026, 12, 3, 0, 50)
-    ):
-        assert publisher._should_execute_final_operations("EOD")
+    assert _eod_at(publisher, datetime.datetime(2026, 12, 3, 0, 50))
 
 
 def test_no_second_publish_on_the_same_day(publisher):
-    _write_state(publisher, datetime.date(2026, 12, 3))
+    _write_state(publisher, day="2026-12-03", run_id="x", status="uploaded")
     publisher.last_execution_time = datetime.datetime(2026, 12, 2, 23, 50)
-    with patch.object(
-        publisher, "_now", return_value=datetime.datetime(2026, 12, 3, 12, 0)
-    ):
-        assert not publisher._should_execute_final_operations("EOD")
+    assert not _eod_at(publisher, datetime.datetime(2026, 12, 3, 12, 0))
 
 
 def test_fresh_install_waits_for_midnight(publisher):
     # No state file: the first iteration of the day must not publish.
     publisher.last_execution_time = datetime.datetime(2026, 12, 3, 12, 0)
-    with patch.object(
-        publisher, "_now", return_value=datetime.datetime(2026, 12, 3, 12, 30)
-    ):
-        assert not publisher._should_execute_final_operations("EOD")
+    assert not _eod_at(publisher, datetime.datetime(2026, 12, 3, 12, 30))
     # The iteration that crosses midnight does.
     publisher.last_execution_time = datetime.datetime(2026, 12, 3, 23, 50)
-    with patch.object(
-        publisher, "_now", return_value=datetime.datetime(2026, 12, 4, 0, 20)
-    ):
-        assert publisher._should_execute_final_operations("EOD")
+    assert _eod_at(publisher, datetime.datetime(2026, 12, 4, 0, 20))
 
 
-def test_unreadable_state_falls_back_to_midnight(publisher):
-    with open(publisher._final_operations_state_path(), "w", encoding="utf-8") as f:
+def test_unreadable_state_counts_as_none(publisher):
+    with open(PublishState(publisher.app_folder).path, "w", encoding="utf-8") as f:
         f.write("{half a fi")
-    assert publisher._last_final_operations_date() is None
+    state = PublishState(publisher.app_folder)
+    assert state.read() is None
+    assert not state.was_cut()
+    assert state.last_uploaded_day() is None
 
 
-def test_run_records_the_day_of_the_final_operations(publisher):
-    publisher._execute_single_operation = lambda operation: None
-    times = iter(
-        [
-            datetime.datetime(2026, 12, 2, 23, 50),  # iteration starts
-            datetime.datetime(2026, 12, 3, 0, 20),  # check: crossed midnight
-            datetime.datetime(2026, 12, 3, 0, 21),  # final operations start
-            datetime.datetime(2026, 12, 3, 0, 40),  # recorded
-        ]
-    )
-    with patch.object(publisher, "_now", side_effect=lambda: next(times)):
-        publisher.run(
-            operations="scraping",
-            final_operations="publishing",
-            second_to_wait_between_opreation=0,
-            should_execute_final_operations="EOD",
-            should_stop_dag="ONCE",
-        )
-    assert publisher._last_final_operations_date() == datetime.date(2026, 12, 3)
+def test_a_good_publish_records_the_day(publisher):
+    publisher._upload_to_kaggle = lambda run_id=None: None
+    publisher._clean_all_source_data = lambda: None
+    with patch(
+        "publishers.base_publisher.now",
+        return_value=datetime.datetime(2026, 12, 4, 0, 40),
+    ):
+        publisher._upload_and_clean()
+    state = PublishState(publisher.app_folder)
+    assert state.status() == "uploaded"
+    assert state.last_uploaded_day() == datetime.date(2026, 12, 4)

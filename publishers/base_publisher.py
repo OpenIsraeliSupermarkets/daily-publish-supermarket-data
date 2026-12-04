@@ -18,6 +18,7 @@ from managers.quality_indicators import (
 )
 from remotes import KaggleUploader, MongoDbUploader
 from utils import now
+from utils.publish_state import PublishState
 
 
 class BaseSupermarketDataPublisher:
@@ -235,7 +236,7 @@ class BaseSupermarketDataPublisher:
         )
         database.upload(force_restart=reset_cache)
 
-    def _upload_to_kaggle(self):
+    def _upload_to_kaggle(self, run_id=None):
         """
         Upload the data to the long-term database (Kaggle by default).
         """
@@ -251,6 +252,7 @@ class BaseSupermarketDataPublisher:
             scraping_status_folder=self.scraping_status_folder,
             converting_status_folder=self.converting_status_folder,
             quality_folder=self.quality_folder,
+            run_id=run_id,
         )
         database.compose()
         database.upload()
@@ -261,26 +263,36 @@ class BaseSupermarketDataPublisher:
 
     def _upload_and_clean(self, compose=True):
         """
-        Upload data to Kaggle and clean up afterward, regardless of success.
+        Upload data to Kaggle, then clean the source data, only if the upload
+        succeeded (#211).
+
+        The publish is tracked in app_data/publish_state.json: "uploading"
+        before the upload, "uploaded" once the upload call returns. A publish
+        that fails or is cut leaves "uploading" and all the source data, so
+        the next run publishes the same data again.
 
         Args:
-            compose: Whether to compose the dataset before uploading (default: True).
-                     This parameter is maintained for compatibility but is not used
-                     in the current implementation.
+            compose: Kept for API compatibility; not used.
 
         Raises:
             ValueError: If uploading to Kaggle fails.
         """
+        publish_state = PublishState(self.app_folder)
+        run_id = os.environ.get("RUN_ID") or now().strftime("%Y%m%dT%H%M%S")
+
+        # Step 1: note that a publish started, before anything is uploaded.
+        publish_state.start(run_id, now())
+
+        # Step 2: upload. On failure, keep everything for the next try.
         try:
-            # compose parameter is maintained for API compatibility
-            # but is not used in current implementation
-            self._upload_to_kaggle()
+            self._upload_to_kaggle(run_id=run_id)
         except Exception as e:
-            Logger.error("Failed to upload to kaggle")
+            Logger.error("Failed to upload to kaggle; the source data is kept")
             raise e
-        finally:
-            # clean data allways after uploading
-            self._clean_all_source_data()
+
+        # Step 3: the upload is done; only now may the data be cleaned.
+        publish_state.mark_uploaded(now())
+        self._clean_all_source_data()
 
     def _clean_all_dump_files(self):
         """

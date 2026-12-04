@@ -1,16 +1,25 @@
-# 211: A stop never cuts a publish halfway, and a restart still publishes the day
+# 211: every fetcher step is safe to kill, and the publish is tracked on disk
 
-**Decision (Sefi, 2026-12-03):** the data-fetcher is moving from GitHub cron to persist mode on home-server (#214), and every release stops the container. So:
+**Decision (Sefi, 2026-12-04, revising the first version of PR #215):** don't hold SIGTERM while a step finishes. Instead, make every step safe to kill at any moment, so a release, an OOM kill or a power cut never breaks the data. Kaggle processes a new version some time after the upload returns, so the fetcher tracks its own publish on disk instead of asking Kaggle.
 
-- **A SIGTERM waits for an upload and its cleanup** (`publishing`, `upload_compose`, `upload_no_compose`, `clean_all_source_data`). The operation runs to the end, its result is written to the heartbeat, and then the process exits with code 143, the same code as before. Every other operation still stops at once, because it picks up where it left off on restart: the scraper and parser skip finished files, and the push cache keeps its progress (#108).
-- **The day the final operations last ran is kept on disk**, in `app_data/final_operations_state.json`, written atomically. In `EOD` mode the final operations run on the first iteration of any later day. Before, only the in-memory `last_execution_time` decided this, so a restart around midnight skipped that day's publish.
-- **A fresh install with no state file behaves as before:** it waits for the first iteration that crosses midnight, so a deploy at noon doesn't publish half a day.
-- **The date is recorded whether or not the publish succeeded.** A failed publish still cleans the source data (decision 122), so there is nothing to retry until the next day.
+1. **A SIGTERM exits at once, in every operation.** No step needs to finish first:
+   - **Scraping:** each dump is written to a temp file and renamed (scrapers #253). The status records it only after that, so a cut download is fetched again.
+   - **Converting:** a file's rows are appended first and recorded as parsed after. Each append is journaled, and the next start cuts back an append that wasn't recorded (parsers #163).
+   - **Publishing:** see 2. A cut upload creates no Kaggle version, and the publish runs again.
+2. **`app_data/publish_state.json` tracks the publish** (`utils/publish_state.py`):
+   - `"uploading"` (with the day and a run id) is written before the upload.
+   - `"uploaded"` is written when the upload call returns OK.
+   - The run id is also at the start of the Kaggle version message (`Run: <id>, ...`), so #220 can confirm the version on Kaggle.
+3. **The source data is cleaned only after "uploaded":**
+   - `publishing` (`_upload_and_clean`) no longer cleans in a `finally`.
+   - In a DAG, `clean_all_source_data` is skipped when a publish failed earlier in it. (It used to run anyway, because a failed step doesn't stop the DAG, #122.)
+4. **When the final operations run (EOD):**
+   - right away when the state is still "uploading" (the last publish was cut or failed);
+   - otherwise on the first iteration of a day later than the last "uploaded" day, which works across restarts too;
+   - with no state at all (a fresh install), on the first iteration that crosses midnight, as before.
 
-**Why:** GitHub created about a third of the scheduled scrape runs from Nov 3 to Dec 3 and started publishing up to 19.5 h late, so the fetcher moves to persist mode. Persist mode is only safe if a release can stop it at any moment.
-
-**Release impact:** `docker stop` must allow enough time for a publish, so #214 sets `stop_grace_period`. One-shot `OPERATION` runs behave the same, apart from a SIGTERM during publishing now waiting for it to finish.
-
-**Not in this change:** the scraper writes each downloaded file in one `open(..., "wb")`, so a kill during that write could leave a truncated file. Fixing that belongs in the scrapers repo and gets its own issue.
+**Not done:**
+- No `defer_sigterm` and no 6 h stop grace. The deploy waits while a publish is "uploading" instead (#214).
+- No graceful "finish the current file" in the scraper: a cut download is simply downloaded again.
 
 **Until:** permanent.
