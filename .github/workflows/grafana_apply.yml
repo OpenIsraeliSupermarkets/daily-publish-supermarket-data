@@ -1,0 +1,48 @@
+name: Grafana | home-server alerts
+
+# Pushes home-server's alert rules and dashboard to Grafana Cloud (#222):
+# observability/grafana/monitoring.py, applied by scripts/apply_grafana.py.
+# On a PR it only does a dry run (prints what it would send, needs no secrets).
+# On push to main, or by hand, it applies. Needs the repository secrets
+# GRAFANA_URL and GRAFANA_API_TOKEN (a service-account token, Editor role).
+# Deploy home-server's Alloy first (Production | Deploy monitoring (Alloy)),
+# or all three alerts fire at once. See docs/decisions/222-home-server-alerts.md.
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - observability/grafana/**
+      - scripts/apply_grafana.py
+      - .github/workflows/grafana_apply.yml
+  push:
+    branches: [main]
+    paths:
+      - observability/grafana/**
+      - scripts/apply_grafana.py
+      - .github/workflows/grafana_apply.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Step 1: on a PR, print what would be sent. Nothing reaches Grafana.
+      - name: Dry run
+        if: github.event_name == 'pull_request'
+        env:
+          DRY_RUN: "1"
+        run: python3 scripts/apply_grafana.py
+
+      # Step 2: on main or by hand, push the folder, the rules and the dashboard.
+      - name: Apply
+        if: github.event_name != 'pull_request'
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_API_TOKEN: ${{ secrets.GRAFANA_API_TOKEN }}
+        run: python3 scripts/apply_grafana.py
