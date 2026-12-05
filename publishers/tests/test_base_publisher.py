@@ -380,3 +380,68 @@ def test_upload_to_kaggle_recomputes_quality_before_compose(monkeypatch):
         ]
     finally:
         shutil.rmtree(temp_dir)
+
+
+def _publisher_with_source_data(temp_dir):
+    """Build a publisher whose source folders exist and hold a file each."""
+    publisher = BaseSupermarketDataPublisher(
+        app_folder=temp_dir,
+        enabled_scrapers=["BAREKET"],
+        long_term_db_target=DummyFileStorage(
+            dataset_remote_path=os.path.join(temp_dir, "remote"),
+            dataset_path=os.path.join(temp_dir, "stage"),
+            when=now(),
+        ),
+    )
+    folders = [
+        publisher.data_folder,
+        publisher.outputs_folder,
+        publisher.converting_status_folder,
+        publisher.scraping_status_folder,
+        publisher.quality_folder,
+    ]
+    for folder in folders:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "marker.txt"), "w", encoding="utf-8") as f:
+            f.write("data")
+    return publisher, folders
+
+
+@pytest.mark.parametrize("error", [RuntimeError("upload failed"), SystemExit(143)])
+def test_upload_and_clean_keeps_source_data_when_upload_fails(monkeypatch, error):
+    """A failed or interrupted upload must not delete the scraped data.
+
+    A SIGTERM during publishing becomes SystemExit (utils/signals.py); the
+    data has to survive it so the next publish can retry.
+    """
+    temp_dir = tempfile.mkdtemp(prefix="test_upload_fail_")
+    try:
+        publisher, folders = _publisher_with_source_data(temp_dir)
+
+        def failing_upload():
+            raise error
+
+        monkeypatch.setattr(publisher, "_upload_to_kaggle", failing_upload)
+
+        with pytest.raises(type(error)):
+            publisher._upload_and_clean()  # pylint: disable=protected-access
+
+        for folder in folders:
+            assert os.path.exists(os.path.join(folder, "marker.txt")), folder
+    finally:
+        shutil.rmtree(temp_dir)
+
+
+def test_upload_and_clean_cleans_source_data_after_success(monkeypatch):
+    """A successful upload cleans the source folders."""
+    temp_dir = tempfile.mkdtemp(prefix="test_upload_ok_")
+    try:
+        publisher, folders = _publisher_with_source_data(temp_dir)
+        monkeypatch.setattr(publisher, "_upload_to_kaggle", lambda: None)
+
+        publisher._upload_and_clean()  # pylint: disable=protected-access
+
+        for folder in folders:
+            assert not os.path.exists(folder), folder
+    finally:
+        shutil.rmtree(temp_dir)
