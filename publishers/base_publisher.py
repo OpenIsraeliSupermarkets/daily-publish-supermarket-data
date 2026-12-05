@@ -261,7 +261,12 @@ class BaseSupermarketDataPublisher:
 
     def _upload_and_clean(self, compose=True):
         """
-        Upload data to Kaggle and clean up afterward, regardless of success.
+        Upload data to Kaggle, then clean the local source data.
+
+        The source data is cleaned only after the upload succeeds. If the
+        upload fails or is interrupted (including SystemExit from SIGTERM or
+        KeyboardInterrupt), the data stays on disk so the next publish can
+        retry it.
 
         Args:
             compose: Whether to compose the dataset before uploading (default: True).
@@ -269,7 +274,7 @@ class BaseSupermarketDataPublisher:
                      in the current implementation.
 
         Raises:
-            ValueError: If uploading to Kaggle fails.
+            Exception: Whatever uploading to Kaggle raised.
         """
         try:
             # compose parameter is maintained for API compatibility
@@ -278,9 +283,7 @@ class BaseSupermarketDataPublisher:
         except Exception as e:
             Logger.error("Failed to upload to kaggle")
             raise e
-        finally:
-            # clean data allways after uploading
-            self._clean_all_source_data()
+        self._clean_all_source_data()
 
     def _clean_all_dump_files(self):
         """
