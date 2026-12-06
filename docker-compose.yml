@@ -117,6 +117,41 @@ services:
           cpus: '2'
           memory: ${DATA_FETCHER_MEMORY_LIMIT:-4G}
 
+  # Grafana Alloy (#235): collects host and container metrics and the
+  # data-fetcher's log. It sends nothing yet (Grafana Cloud comes with #213);
+  # what it collects shows on its web page, http://127.0.0.1:12345 on the
+  # machine. Only with --profile monitoring; started by deploy.yml.
+  alloy:
+    image: grafana/alloy:v1.21.3
+    container_name: alloy
+    hostname: alloy
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --disable-reporting
+    ports:
+      - "127.0.0.1:12345:12345"
+    # The host is small: a hard cap, and a Go soft limit under it.
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    environment:
+      - GOMEMLIMIT=150MiB
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      # Host counters (node exporter)
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+      # Per-container counters and the data-fetcher's log, through Docker
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/var/lib/docker:ro
+
 volumes:
   mongo-data:
     driver: local
