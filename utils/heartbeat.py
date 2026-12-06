@@ -16,7 +16,6 @@ import time
 from datetime import datetime
 from typing import Callable, Dict, Iterable, Optional
 from utils.logging_config import Logger
-from utils.run_metrics import record_health
 
 HEALTH_STATUS_FILE = "health_status.json"
 # The monitor writes every 60 s; a status file older than this means it
@@ -409,8 +408,6 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(status, f, ensure_ascii=False)
         os.replace(tmp_path, self.health_status_path)
-        # The same result for Grafana's container-health alert (#213).
-        record_health(os.path.dirname(self.health_status_path), healthy)
 
     def _run(self):
         """The monitor loop: check now, then every interval. A failed check is

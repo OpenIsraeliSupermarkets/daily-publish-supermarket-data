@@ -4,10 +4,8 @@ This module provides a class that supports running a sequence of operations.
 """
 
 import os
-from utils import Logger, HeartbeatManager, now
+from utils import Logger, HeartbeatManager
 from utils.dag_state import DagStateFile
-from utils.logging_config import set_run_tag
-from utils.run_metrics import record_operation_result
 
 from publishers.base_publisher import BaseSupermarketDataPublisher
 
@@ -69,8 +67,6 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
             list: The operations that raised, in order. A failed operation does
             not stop the DAG; the remaining operations still run (#122).
         """
-        # Tag this run's log lines, for Grafana (#213): its start time.
-        set_run_tag(now().strftime("%Y%m%dT%H%M%S"), operations)
         Logger.info("Starting executing DAG = %s", operations)
         self._check_tz()
         failed = []
@@ -104,8 +100,6 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
 
                 # Mark operation as completed successfully
                 self.heartbeat.complete_operation(operation, success=True)
-                # For the missed-run alerts in Grafana (#213)
-                record_operation_result(self.app_folder, operation, success=True)
                 Logger.info("Done the operation=%s", operation)
 
             except Exception as e:
@@ -117,7 +111,6 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
                     error_type=type(e).__name__,
                 )
                 Logger.error(f"Operation {operation} failed: {e}")
-                record_operation_result(self.app_folder, operation, success=False)
                 failed.append(operation)
 
             # Record that the operation ended, so a restart goes on after it.

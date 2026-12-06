@@ -90,7 +90,6 @@ jobs:
 
       - name: Start Alloy
         run: |
-          mkdir -p "$APP_DATA_PATH/metrics"
           docker compose --profile monitoring up -d --no-deps --force-recreate alloy
 
       - name: Check Alloy is healthy

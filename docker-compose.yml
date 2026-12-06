@@ -103,8 +103,8 @@ services:
           cpus: '2'
           memory: ${DATA_FETCHER_MEMORY_LIMIT:-4G}
 
-  # Grafana Alloy (#213): home-server's metrics, each fetcher operation's
-  # last success and failure, and the data-fetcher's log, to Grafana Cloud.
+  # Grafana Alloy (#213): home-server's metrics and the data-fetcher's log,
+  # to Grafana Cloud.
   # Only with --profile monitoring; started by the prod deploy (_prod_deploy_api.yml).
   alloy:
     image: grafana/alloy:v1.21.3
@@ -133,8 +133,6 @@ services:
       - GRAFANA_CLOUD_LOGS_WRITE_TOKEN=${GRAFANA_CLOUD_LOGS_WRITE_TOKEN}
     volumes:
       - ./observability/config.alloy:/etc/alloy/config.alloy:ro
-      # The fetcher's metrics textfile (app_data/metrics), read-only
-      - app_data:/app_data:ro
       # Host counters (node exporter)
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro

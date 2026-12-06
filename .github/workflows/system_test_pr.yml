@@ -86,14 +86,13 @@ jobs:
         run: |
           docker run --rm -v "$PWD/observability:/cfg:ro" grafana/alloy:v1.21.3 fmt /cfg/config.alloy > /dev/null
           check_dir="${{ runner.temp }}/alloy_check"
-          mkdir -p "$check_dir/metrics"
-          printf 'fetcher_operation_last_success_timestamp_seconds{operation="scraping"} 1\n' > "$check_dir/metrics/fetcher.prom"
+          mkdir -p "$check_dir"
           docker rm -f alloy-check 2>/dev/null || true
           docker run -d --name alloy-check -p 127.0.0.1:12345:12345 \
             -e GRAFANA_CLOUD_PROM_URL=http://127.0.0.1:9/push -e GRAFANA_CLOUD_PROM_USER=u -e GRAFANA_CLOUD_WRITE_TOKEN=t \
             -e GRAFANA_CLOUD_LOKI_URL=http://127.0.0.1:9/loki/api/v1/push -e GRAFANA_CLOUD_LOKI_USER=u -e GRAFANA_CLOUD_LOGS_WRITE_TOKEN=t \
             -v "$PWD/observability/config.alloy:/etc/alloy/config.alloy:ro" \
-            -v "$check_dir:/app_data:ro" -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v /:/rootfs:ro \
+            -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v /:/rootfs:ro \
             -v /var/run/docker.sock:/var/run/docker.sock:ro -v /var/lib/docker:/var/lib/docker:ro \
             grafana/alloy:v1.21.3 run /etc/alloy/config.alloy --storage.path=/tmp/alloy \
             --server.http.listen-addr=0.0.0.0:12345 --disable-reporting
