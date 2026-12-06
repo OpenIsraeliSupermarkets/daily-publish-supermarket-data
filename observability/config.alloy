@@ -1,0 +1,113 @@
+// Grafana Alloy next to the data-fetcher (#235): it collects, but sends
+// nothing anywhere yet. Connecting it to Grafana Cloud is a later step (#213):
+// add a prometheus.remote_write and a loki.write and point the two
+// forward_to lists below at them.
+//
+// Until then, what it collects can be looked at on the machine itself, in
+// Alloy's web page on http://127.0.0.1:12345 (Graph, and Live debugging on
+// each component).
+//
+// What it collects:
+//   - host memory, swap, OOM kills, disk and load (node exporter);
+//   - memory, CPU and start time per container (cAdvisor);
+//   - the data-fetcher container's log.
+
+// Live debugging: lets the web page show the data flowing through each
+// component. Read-only, and only on 127.0.0.1.
+livedebugging {
+	enabled = true
+}
+
+// Step 1: the host's counters.
+prometheus.exporter.unix "host" {
+	procfs_path = "/host/proc"
+	sysfs_path  = "/host/sys"
+	rootfs_path = "/rootfs"
+
+	set_collectors = ["meminfo", "vmstat", "filesystem", "loadavg"]
+
+	filesystem {
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs)$"
+		mount_points_exclude = "^/(dev|proc|run|sys|var/lib/docker/.+)($|/)"
+	}
+}
+
+// Step 2: each container's counters (cAdvisor), found through the Docker socket.
+prometheus.exporter.cadvisor "containers" {
+	docker_host            = "unix:///var/run/docker.sock"
+	docker_only            = true
+	store_container_labels = false
+	enabled_metrics        = ["cpu", "memory"]
+}
+
+// Step 3: scrape both once a minute.
+prometheus.scrape "host" {
+	targets         = prometheus.exporter.unix.host.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.keep_needed.receiver]
+}
+
+prometheus.scrape "containers" {
+	targets         = prometheus.exporter.cadvisor.containers.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.keep_needed.receiver]
+}
+
+// Step 4: keep only the series monitoring will use (about 70).
+prometheus.relabel "keep_needed" {
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|node_memory_(MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_vmstat_oom_kill|node_filesystem_(avail|size)_bytes|node_load(1|5)|container_(memory_working_set_bytes|spec_memory_limit_bytes|cpu_usage_seconds_total|start_time_seconds)"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__name__", "name"]
+		regex         = "container_.+;"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "id|image|cpu"
+		action = "labeldrop"
+	}
+
+	// Not sent anywhere yet (#213 adds the Grafana Cloud writer here).
+	forward_to = []
+}
+
+// Step 5: the data-fetcher's log, from Docker. Only that container.
+discovery.docker "containers" {
+	host = "unix:///var/run/docker.sock"
+
+	filter {
+		name   = "name"
+		values = ["data-fetcher"]
+	}
+}
+
+discovery.relabel "fetcher" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+loki.source.docker "fetcher" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.fetcher.output
+	forward_to = [loki.process.fetcher.receiver]
+}
+
+// Step 6: drop DEBUG lines; everything else is kept as written.
+loki.process "fetcher" {
+	stage.drop {
+		expression = " DEBUG "
+	}
+
+	// Not sent anywhere yet (#213 adds the Grafana Cloud writer here).
+	forward_to = []
+}

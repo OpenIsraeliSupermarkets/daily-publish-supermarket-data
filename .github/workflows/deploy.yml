@@ -167,6 +167,13 @@ jobs:
       - name: Start the API
         run: docker compose up -d --no-build api
 
+      # Step 5: Alloy, the metrics and logs collector (#235). It collects on
+      # this machine and sends nothing to Grafana yet. Its host mounts may not
+      # work on the staging Mac, so there it does not fail the deploy.
+      - name: Start Alloy
+        continue-on-error: ${{ needs.target.outputs.staging == 'true' }}
+        run: docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
     needs: target
