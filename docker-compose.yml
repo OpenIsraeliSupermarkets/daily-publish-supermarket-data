@@ -68,8 +68,7 @@ services:
     # start resumes where it was (#211).
     restart: ${DATA_FETCHER_RESTART:-no}
     stop_grace_period: ${DATA_FETCHER_STOP_GRACE:-60s}
-    # Docker keeps at most 5 x 50 MB of its output; the run logs live in
-    # Grafana (#213).
+    # Docker keeps at most 5 x 50 MB of its output (docker logs data-fetcher).
     logging:
       driver: json-file
       options:
