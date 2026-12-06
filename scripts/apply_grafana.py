@@ -7,7 +7,7 @@ creates the object or replaces it by its fixed id.
 
 Steps, in order:
   1. our folder
-  2. our rule group (three alerts)
+  2. our rule group (six alerts)
   3. our dashboard
 
 It does not touch the contact point or the notification policy. Those are

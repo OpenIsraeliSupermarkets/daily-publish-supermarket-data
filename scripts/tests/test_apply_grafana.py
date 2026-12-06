@@ -13,13 +13,16 @@ def dry_run(monkeypatch):
     monkeypatch.setattr(apply_grafana, "DRY_RUN", True)
 
 
-def test_three_alerts_with_unique_ids():
-    """The three rules are there, each with its own uid."""
+def test_six_alerts_with_unique_ids():
+    """The six rules are there, each with its own uid."""
     uids = [alert["uid"] for alert in apply_grafana.m.ALERTS]
     assert uids == [
         "home-server-silent",
         "home-server-no-scrape",
         "home-server-no-publish",
+        "home-server-fetcher-down",
+        "home-server-fetcher-unhealthy",
+        "home-server-fetcher-memory",
     ]
 
 

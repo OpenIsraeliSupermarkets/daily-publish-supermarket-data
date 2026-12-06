@@ -5,7 +5,7 @@ Change a threshold here, in a PR; edits made in the Grafana UI are overwritten
 on the next apply. Design: docs/decisions/222-home-server-alerts.md.
 
 Two parts:
-  1. ALERTS: three critical rules. They reach the Discord alerts channel
+  1. ALERTS: six critical rules. They reach the Discord alerts channel
      through the stack's notification policy, which supermarket-pipeline owns.
   2. DASHBOARD_PANELS: the "home-server data-fetcher" dashboard.
 
@@ -18,6 +18,8 @@ labelled host="home-server".
 # ---------------------------------------------------------------------------
 
 HOME_SERVER = 'host="home-server"'
+# The data-fetcher container, as cAdvisor names it.
+FETCHER = f'{HOME_SERVER},name="data-fetcher"'
 
 # Our own folder, rule group and dashboard, apart from supermarket-pipeline's
 # "Prod monitoring", so neither apply overwrites the other.
@@ -82,6 +84,47 @@ ALERTS = [
         "no_data_fires": False,
         "summary": "home-server's data-fetcher has not published to Kaggle for 26 hours.",
     },
+    # The data-fetcher container is not running: cAdvisor stops reporting a
+    # stopped container, while home-server itself still sends metrics.
+    {
+        "uid": "home-server-fetcher-down",
+        "title": "data-fetcher not running",
+        "query": f"count(container_memory_working_set_bytes{{{FETCHER}}})",
+        "fires_when": ("lt", 1),
+        "for": "5m",
+        "no_data_fires": True,
+        "summary": "home-server's data-fetcher container has not been running for 5 minutes.",
+    },
+    # The fetcher's own health check (#192) failed, or stopped being written
+    # (its monitor writes every minute). 1 = healthy and checked in the last
+    # 10 minutes, 0 otherwise. It also fails after a failed operation.
+    {
+        "uid": "home-server-fetcher-unhealthy",
+        "title": "data-fetcher unhealthy",
+        "query": (
+            f"(max(fetcher_healthy{{{HOME_SERVER}}})"
+            f" and on() (time() - max(fetcher_health_checked_timestamp_seconds{{{HOME_SERVER}}}) < 600))"
+            " or on() vector(0)"
+        ),
+        "fires_when": ("lt", 1),
+        "for": "15m",
+        "no_data_fires": True,
+        "summary": "home-server's data-fetcher has been unhealthy for 15 minutes.",
+    },
+    # The fetcher is near its memory limit (4G by default): an OOM kill is
+    # close. Then decide whether it needs a fresh process per iteration.
+    {
+        "uid": "home-server-fetcher-memory",
+        "title": "data-fetcher near memory limit",
+        "query": (
+            f"max(container_memory_working_set_bytes{{{FETCHER}}})"
+            f" / max(container_spec_memory_limit_bytes{{{FETCHER}}})"
+        ),
+        "fires_when": ("gt", 0.85),
+        "for": "15m",
+        "no_data_fires": False,
+        "summary": "home-server's data-fetcher has used over 85% of its memory limit for 15 minutes.",
+    },
 ]
 
 
@@ -106,6 +149,28 @@ DASHBOARD_PANELS = [
         "query": f"container_memory_working_set_bytes{{{HOME_SERVER}}}",
         "unit": "bytes",
         "legend": "{{name}}",
+    },
+    {
+        "title": "CPU by container (cores)",
+        "query": (
+            "sum by (name)"
+            f" (rate(container_cpu_usage_seconds_total{{{HOME_SERVER}}}[5m]))"
+        ),
+        "unit": "short",
+        "legend": "{{name}}",
+    },
+    {
+        "title": "data-fetcher memory (% of limit)",
+        "query": (
+            f"100 * max(container_memory_working_set_bytes{{{FETCHER}}})"
+            f" / max(container_spec_memory_limit_bytes{{{FETCHER}}})"
+        ),
+        "unit": "percent",
+    },
+    {
+        "title": "data-fetcher healthy (1 = yes)",
+        "query": f"max(fetcher_healthy{{{HOME_SERVER}}})",
+        "unit": "short",
     },
     {
         "title": "Disk free on / (%)",
