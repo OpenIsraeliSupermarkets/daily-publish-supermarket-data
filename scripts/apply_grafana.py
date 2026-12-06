@@ -7,7 +7,7 @@ creates the object or replaces it by its fixed id.
 
 Steps, in order:
   1. our folder
-  2. our rule group (six alerts)
+  2. our rule group (six alerts, on the metrics and on the fetcher's log)
   3. our dashboard
 
 It does not touch the contact point or the notification policy. Those are
@@ -82,20 +82,32 @@ def grafana(method, path, body=None, ok=(200, 201, 202, 204)):
     return status, json.loads(raw) if raw.strip() else {}
 
 
-def prometheus_uid():
-    """The stack's own Prometheus data source (grafanacloud-<stack>-prom)."""
+def datasource_uids():
+    """The stack's own data sources: {"prometheus": uid, "loki": uid}.
+
+    Grafana Cloud names them grafanacloud-<stack>-prom and -logs; their uids
+    are usually grafanacloud-prom and grafanacloud-logs.
+    """
     if DRY_RUN:
-        return "grafanacloud-prom"
+        return {"prometheus": "grafanacloud-prom", "loki": "grafanacloud-logs"}
     _, sources = grafana("GET", "/api/datasources")
-    for source in sources:
-        if source.get("uid") == "grafanacloud-prom":
-            return source["uid"]
-    for source in sources:
-        if source.get("type") == "prometheus" and source.get("name", "").endswith(
-            "-prom"
-        ):
-            return source["uid"]
-    sys.exit("apply_grafana: no Grafana Cloud Prometheus data source found")
+
+    def find(kind, uid, name_suffix):
+        # The usual uid first, then any source of that type with the stack's name.
+        for source in sources:
+            if source.get("uid") == uid:
+                return uid
+        for source in sources:
+            if source.get("type") == kind and source.get("name", "").endswith(
+                name_suffix
+            ):
+                return source["uid"]
+        return sys.exit(f"apply_grafana: no Grafana Cloud {kind} data source found")
+
+    return {
+        "prometheus": find("prometheus", "grafanacloud-prom", "-prom"),
+        "loki": find("loki", "grafanacloud-logs", "-logs"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -116,9 +128,17 @@ def apply_folder():
 # ---------------------------------------------------------------------------
 
 
-def rule_body(alert, datasource):
-    """One alert from monitoring.py in Grafana's rule shape: query A, threshold C."""
+def rule_body(alert, datasources):
+    """One alert from monitoring.py in Grafana's rule shape: query A, threshold C.
+
+    Query A is an instant query on the alert's source: PromQL on the metrics,
+    or a LogQL metric query on the fetcher's log.
+    """
     comparison, value = alert["fires_when"]
+    if alert["source"] == "loki":
+        query = {"refId": "A", "expr": alert["query"], "queryType": "instant"}
+    else:
+        query = {"refId": "A", "expr": alert["query"], "instant": True, "range": False}
     return {
         "uid": alert["uid"],
         "title": alert["title"],
@@ -133,14 +153,9 @@ def rule_body(alert, datasource):
         "data": [
             {
                 "refId": "A",
-                "datasourceUid": datasource,
+                "datasourceUid": datasources[alert["source"]],
                 "relativeTimeRange": {"from": 600, "to": 0},
-                "model": {
-                    "refId": "A",
-                    "expr": alert["query"],
-                    "instant": True,
-                    "range": False,
-                },
+                "model": query,
             },
             {
                 "refId": "C",
@@ -161,14 +176,14 @@ def rule_body(alert, datasource):
 
 def apply_rules():
     """Replace our whole rule group, so a rule removed from monitoring.py goes too."""
-    datasource = prometheus_uid()
+    datasources = datasource_uids()
     grafana(
         "PUT",
         f"/api/v1/provisioning/folder/{m.FOLDER_UID}/rule-groups/{m.RULE_GROUP}",
         {
             "title": m.RULE_GROUP,
             "interval": 60,
-            "rules": [rule_body(alert, datasource) for alert in m.ALERTS],
+            "rules": [rule_body(alert, datasources) for alert in m.ALERTS],
         },
     )
     print(f"alert rules: {len(m.ALERTS)} in {m.RULE_GROUP}")
@@ -179,9 +194,8 @@ def apply_rules():
 # ---------------------------------------------------------------------------
 
 
-def dashboard_body(datasource):
+def dashboard_body(datasources):
     """Our alerts' state across the top, then one 24-hour graph per panel."""
-    source = {"type": "prometheus", "uid": datasource}
     panels = [
         {
             "id": 1,
@@ -197,6 +211,7 @@ def dashboard_body(datasource):
         }
     ]
     for index, panel in enumerate(m.DASHBOARD_PANELS):
+        source = {"type": panel["source"], "uid": datasources[panel["source"]]}
         panels.append(
             {
                 "id": index + 2,
@@ -237,7 +252,7 @@ def dashboard_body(datasource):
 
 def apply_dashboard():
     """Create or replace our dashboard."""
-    grafana("POST", "/api/dashboards/db", dashboard_body(prometheus_uid()))
+    grafana("POST", "/api/dashboards/db", dashboard_body(datasource_uids()))
     print(f"dashboard: {m.DASHBOARD_TITLE}")
 
 
