@@ -80,35 +80,57 @@ jobs:
         if: steps.main-run.outputs.skip != 'true'
         run: ./perf_compare.sh "${{ runner.temp }}/perf/main" "${{ runner.temp }}/perf/pr" "$GITHUB_STEP_SUMMARY"
 
-      # Alloy's config (#213): parse it, run it for a few seconds with dummy
-      # endpoints, and fail if a component is unhealthy.
-      - name: Check the Alloy config
+      # ---- Alloy config check (#213) ----------------------------------------
+      # The same Alloy version as docker-compose.yml. It runs here with fake
+      # Grafana Cloud addresses: nothing is sent, we only check that the
+      # config loads and every part of it starts.
+
+      # Step 1: the config file is valid Alloy syntax.
+      - name: "Alloy check 1/4: config syntax"
+        run: docker run --rm -v "$PWD/observability:/cfg:ro" grafana/alloy:v1.21.3 fmt /cfg/config.alloy > /dev/null
+
+      # Step 2: start Alloy as on home-server (same mounts), but with fake
+      # Grafana Cloud addresses and its web page on port 12345.
+      - name: "Alloy check 2/4: start Alloy with fake endpoints"
         run: |
-          docker run --rm -v "$PWD/observability:/cfg:ro" grafana/alloy:v1.21.3 fmt /cfg/config.alloy > /dev/null
-          check_dir="${{ runner.temp }}/alloy_check"
-          mkdir -p "$check_dir"
           docker rm -f alloy-check 2>/dev/null || true
           docker run -d --name alloy-check -p 127.0.0.1:12345:12345 \
-            -e GRAFANA_CLOUD_PROM_URL=http://127.0.0.1:9/push -e GRAFANA_CLOUD_PROM_USER=u -e GRAFANA_CLOUD_WRITE_TOKEN=t \
-            -e GRAFANA_CLOUD_LOKI_URL=http://127.0.0.1:9/loki/api/v1/push -e GRAFANA_CLOUD_LOKI_USER=u -e GRAFANA_CLOUD_LOGS_WRITE_TOKEN=t \
+            -e GRAFANA_CLOUD_PROM_URL=http://127.0.0.1:9/push \
+            -e GRAFANA_CLOUD_PROM_USER=fake \
+            -e GRAFANA_CLOUD_WRITE_TOKEN=fake \
+            -e GRAFANA_CLOUD_LOKI_URL=http://127.0.0.1:9/loki/api/v1/push \
+            -e GRAFANA_CLOUD_LOKI_USER=fake \
+            -e GRAFANA_CLOUD_LOGS_WRITE_TOKEN=fake \
             -v "$PWD/observability/config.alloy:/etc/alloy/config.alloy:ro" \
             -v /proc:/host/proc:ro -v /sys:/host/sys:ro -v /:/rootfs:ro \
-            -v /var/run/docker.sock:/var/run/docker.sock:ro -v /var/lib/docker:/var/lib/docker:ro \
-            grafana/alloy:v1.21.3 run /etc/alloy/config.alloy --storage.path=/tmp/alloy \
-            --server.http.listen-addr=0.0.0.0:12345 --disable-reporting
+            -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            -v /var/lib/docker:/var/lib/docker:ro \
+            grafana/alloy:v1.21.3 run /etc/alloy/config.alloy \
+            --storage.path=/tmp/alloy --server.http.listen-addr=0.0.0.0:12345 --disable-reporting
+
+      # Step 3: give it 20 s to load, then show its log (errors about the
+      # fake addresses are expected).
+      - name: "Alloy check 3/4: wait 20 s and show Alloy's log"
+        run: |
           sleep 20
           docker logs alloy-check 2>&1 | tail -40
-          curl -sf http://127.0.0.1:12345/api/v0/web/components > "$check_dir/components.json"
-          python3 - "$check_dir/components.json" <<'PY'
+
+      # Step 4: ask Alloy which parts (components) it runs, and fail if any
+      # of them is not healthy.
+      - name: "Alloy check 4/4: every component is healthy"
+        run: |
+          curl -sf http://127.0.0.1:12345/api/v0/web/components > "${{ runner.temp }}/alloy-components.json"
+          python3 - "${{ runner.temp }}/alloy-components.json" <<'PY'
           import json, sys
           components = json.load(open(sys.argv[1]))
-          bad = [(c["localID"], c.get("health", {})) for c in components
-                 if c.get("health", {}).get("state") not in ("healthy", None)]
           print(f"{len(components)} components")
-          if bad:
-              print("Unhealthy:", bad); sys.exit(1)
+          unhealthy = [c["localID"] for c in components
+                       if c.get("health", {}).get("state") not in ("healthy", None)]
+          if unhealthy:
+              sys.exit(f"Unhealthy: {unhealthy}")
           PY
 
+      # Remove the Alloy check container and the test stack.
       - name: Tear down containers
         if: always()
         run: |
