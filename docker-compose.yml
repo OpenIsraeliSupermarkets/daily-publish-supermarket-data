@@ -105,7 +105,7 @@ services:
 
   # Grafana Alloy (#213): home-server's metrics, each fetcher operation's
   # last success and failure, and the data-fetcher's log, to Grafana Cloud.
-  # Only with --profile monitoring; deployed by _prod_deploy_monitoring.yml.
+  # Only with --profile monitoring; started by the prod deploy (_prod_deploy_api.yml).
   alloy:
     image: grafana/alloy:v1.21.3
     container_name: alloy

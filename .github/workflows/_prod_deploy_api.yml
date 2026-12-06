@@ -41,6 +41,13 @@ jobs:
           echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
           echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
           echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
+          # Grafana Cloud, for Alloy (#213)
+          echo "GRAFANA_CLOUD_PROM_URL=${{ secrets.GRAFANA_CLOUD_PROM_URL }}" >> $GITHUB_ENV
+          echo "GRAFANA_CLOUD_PROM_USER=${{ secrets.GRAFANA_CLOUD_PROM_USER }}" >> $GITHUB_ENV
+          echo "GRAFANA_CLOUD_WRITE_TOKEN=${{ secrets.GRAFANA_CLOUD_WRITE_TOKEN }}" >> $GITHUB_ENV
+          echo "GRAFANA_CLOUD_LOKI_URL=${{ secrets.GRAFANA_CLOUD_LOKI_URL }}" >> $GITHUB_ENV
+          echo "GRAFANA_CLOUD_LOKI_USER=${{ secrets.GRAFANA_CLOUD_LOKI_USER }}" >> $GITHUB_ENV
+          echo "GRAFANA_CLOUD_LOGS_WRITE_TOKEN=${{ secrets.GRAFANA_CLOUD_LOGS_WRITE_TOKEN }}" >> $GITHUB_ENV
 
       - name: Resolve release version
         run: |
@@ -68,3 +75,28 @@ jobs:
 
       - name: Run Docker Compose
         run: docker compose up -d --no-build api
+
+      # Monitoring (#213): Grafana Alloy sends home-server's metrics and the
+      # data-fetcher's log to Grafana Cloud. It runs after the API is up, so a
+      # missing secret fails the job without holding the API back.
+      - name: Check the Grafana Cloud secrets are set
+        run: |
+          missing=""
+          for name in GRAFANA_CLOUD_PROM_URL GRAFANA_CLOUD_PROM_USER GRAFANA_CLOUD_WRITE_TOKEN \
+                      GRAFANA_CLOUD_LOKI_URL GRAFANA_CLOUD_LOKI_USER GRAFANA_CLOUD_LOGS_WRITE_TOKEN; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then echo "::error::Missing secrets:$missing"; exit 1; fi
+
+      - name: Start Alloy
+        run: |
+          mkdir -p "$APP_DATA_PATH/metrics"
+          docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+
+      - name: Check Alloy is healthy
+        run: |
+          sleep 30
+          [ "$(docker inspect -f '{{.State.Running}}' alloy)" = "true" ] || { docker logs alloy; exit 1; }
+          if docker logs alloy 2>&1 | grep -E 'level=error' | grep -v 'connection refused'; then
+            echo "::warning::Alloy logged errors (above)"
+          fi
