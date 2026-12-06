@@ -4,7 +4,10 @@ name: Deploy
 #   production  home-server (runner label `production`), images published by
 #               release.yml. Called by release.yml with the new tag, or run by
 #               hand (default tag: VERSION on main).
-#   staging     the `testing` runner, on every push to develop. Images are
+#   staging     the `testing` runner, on every push to develop while the
+#               repository variable STAGING_RUNNER_UP is "true" (the machine
+#               is temporary; with the variable unset a push deploys nothing,
+#               instead of queueing jobs for a runner that is gone). Images are
 #               built there from develop, the fetcher publishes to the test
 #               Kaggle dataset, and Discord is off. develop is tried here for
 #               a day or two before it goes to main.
@@ -72,6 +75,7 @@ jobs:
       dataset: ${{ steps.pick.outputs.dataset }}
       tag: ${{ steps.pick.outputs.tag }}
       action: ${{ steps.pick.outputs.action }}
+      skip: ${{ steps.pick.outputs.skip }}
     steps:
       - id: pick
         run: |
@@ -87,11 +91,16 @@ jobs:
             echo "tag=${{ inputs.tag }}" >> $GITHUB_OUTPUT
           fi
           echo "action=${{ inputs.action || 'deploy' }}" >> $GITHUB_OUTPUT
+          # A push while the staging machine is gone deploys nothing.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ vars.STAGING_RUNNER_UP }}" != "true" ]; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "STAGING_RUNNER_UP is not true: no staging deploy for this push"
+          fi
 
   # ---- 1. The API -------------------------------------------------------
   api:
     needs: target
-    if: needs.target.outputs.action == 'deploy'
+    if: needs.target.outputs.skip != 'true' && needs.target.outputs.action == 'deploy'
     runs-on:
       - self-hosted
       - ${{ needs.target.outputs.runner }}
@@ -161,6 +170,7 @@ jobs:
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
     needs: target
+    if: needs.target.outputs.skip != 'true'
     runs-on:
       - self-hosted
       - ${{ needs.target.outputs.runner }}
