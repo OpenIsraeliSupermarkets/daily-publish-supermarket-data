@@ -18,7 +18,7 @@ from managers.quality_indicators import (
 )
 from remotes import KaggleUploader, MongoDbUploader
 from utils import now
-from utils.publish_state import CLEANED, UPLOADED, PublishState
+from utils.publish_state import CLEANED, UPLOADED, PublishStateFile
 
 
 class BaseSupermarketDataPublisher:
@@ -260,7 +260,7 @@ class BaseSupermarketDataPublisher:
         # if not, "compose" will clean it next time
         database.clean()
 
-    def _upload_and_clean(self, compose=True):
+    def _upload_and_clean(self):
         """
         Upload data to Kaggle, then clean the source data (#211).
 
@@ -269,13 +269,10 @@ class BaseSupermarketDataPublisher:
         the upload it only cleans. A failed upload raises and keeps the source
         data, so the next try uploads the same data.
 
-        Args:
-            compose: Kept for API compatibility; not used.
-
         Raises:
             ValueError: If uploading to Kaggle fails.
         """
-        publish_state = PublishState(self.app_folder)
+        publish_state = PublishStateFile(self.app_folder)
 
         # 1. Upload, unless the last publish already did and was cut before
         #    it cleaned.

@@ -5,14 +5,9 @@ This module provides a class that supports running a sequence of operations.
 
 import os
 from utils import Logger, HeartbeatManager
-from utils.dag_state import DagState
+from utils.dag_state import DagStateFile
 
 from publishers.base_publisher import BaseSupermarketDataPublisher
-
-# Operations that upload to Kaggle. When one fails, a later
-# clean_all_source_data in the same DAG is skipped: that data is what the next
-# try uploads (#211).
-PUBLISH_OPERATIONS = frozenset({"publishing", "upload_compose", "upload_no_compose"})
 
 
 class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
@@ -30,7 +25,7 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
         self.heartbeat = HeartbeatManager(heartbeat_path)
         self.heartbeat.reset()
         # Which operation of which DAG the loop was in, across restarts (#211).
-        self.dag_state = DagState(self.app_folder)
+        self.dag_state = DagStateFile(self.app_folder)
 
     def _execute_single_operation(self, operation):
         """
@@ -53,10 +48,6 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
             self._update_api_database()
         elif operation == "reload_complete_api":
             self._update_api_database(reset_cache=True)
-        elif operation == "upload_compose":
-            self._upload_and_clean(compose=True)
-        elif operation == "upload_no_compose":
-            self._upload_and_clean(compose=False)
         elif operation == "clean_all_source_data":
             self._clean_all_source_data()
         else:
@@ -92,9 +83,7 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
             Logger.info(f"DAG is {operations} starting the operation=%s", operation)
 
             # Never clean the source data after a failed publish (#211).
-            if operation == "clean_all_source_data" and PUBLISH_OPERATIONS & set(
-                failed
-            ):
+            if operation == "clean_all_source_data" and "publishing" in failed:
                 Logger.error(
                     "Skipping clean_all_source_data: the publish failed, so the "
                     "data is kept for the next try"

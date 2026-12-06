@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 import pytest
 
 from publishers.dag_simulator import SupermarketDataPublisher
-from utils.dag_state import DagState
-from utils.publish_state import CLEANED, UPLOADED, PublishState
+from utils.dag_state import DagStateFile
+from utils.publish_state import CLEANED, UPLOADED, PublishStateFile
 
 TODAY = datetime.datetime(2026, 12, 6, 10, 0)
 YESTERDAY = TODAY - datetime.timedelta(days=1)
@@ -122,14 +122,14 @@ def _set_now(publisher, when):
 
 
 def test_restart_after_midnight_publishes(publisher):
-    DagState(publisher.app_folder).record_final_day(YESTERDAY.date())
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
     _set_now(publisher, TODAY)
 
     assert publisher._should_execute_final_operations("EOD")
 
 
 def test_published_today_does_not_publish_again(publisher):
-    DagState(publisher.app_folder).record_final_day(TODAY.date())
+    DagStateFile(publisher.app_folder).record_final_day(TODAY.date())
     _set_now(publisher, TODAY)
 
     assert not publisher._should_execute_final_operations("EOD")
@@ -143,13 +143,13 @@ def test_fresh_install_waits_for_midnight(publisher):
 
 
 def test_failed_final_operations_leave_the_day_unrecorded(publisher):
-    DagState(publisher.app_folder).record_final_day(YESTERDAY.date())
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
     _stub_operations(publisher, failing={"publishing"})
     _set_now(publisher, TODAY)
 
     publisher._execute_final_operations("publishing,clean_all_source_data")
 
-    assert DagState(publisher.app_folder).final_day() == YESTERDAY.date()
+    assert DagStateFile(publisher.app_folder).final_day() == YESTERDAY.date()
     assert publisher._should_execute_final_operations("EOD")
 
 
@@ -159,7 +159,7 @@ def test_finished_final_operations_record_the_day(publisher):
 
     publisher._execute_final_operations("publishing,clean_all_source_data")
 
-    assert DagState(publisher.app_folder).final_day() == TODAY.date()
+    assert DagStateFile(publisher.app_folder).final_day() == TODAY.date()
 
 
 def test_clean_is_skipped_after_a_failed_publish(publisher):
@@ -187,7 +187,7 @@ def test_publish_uploads_then_cleans(publish):
 
     publish._upload_to_kaggle.assert_called_once()
     publish._clean_all_source_data.assert_called_once()
-    assert PublishState(publish.app_folder).status() == CLEANED
+    assert PublishStateFile(publish.app_folder).status() == CLEANED
 
 
 def test_failed_upload_keeps_the_source_data(publish):
@@ -197,21 +197,21 @@ def test_failed_upload_keeps_the_source_data(publish):
         publish._upload_and_clean()
 
     publish._clean_all_source_data.assert_not_called()
-    assert PublishState(publish.app_folder).status() is None
+    assert PublishStateFile(publish.app_folder).status() is None
 
 
 def test_publish_cut_before_clean_only_cleans_next_time(publish):
     publish._clean_all_source_data.side_effect = Killed()
     with pytest.raises(Killed):
         publish._upload_and_clean()
-    assert PublishState(publish.app_folder).status() == UPLOADED
+    assert PublishStateFile(publish.app_folder).status() == UPLOADED
 
     publish._upload_to_kaggle.reset_mock()
     publish._clean_all_source_data.side_effect = None
     publish._upload_and_clean()
 
     publish._upload_to_kaggle.assert_not_called()
-    assert PublishState(publish.app_folder).status() == CLEANED
+    assert PublishStateFile(publish.app_folder).status() == CLEANED
 
 
 def test_publish_cut_during_upload_uploads_again(publish):
@@ -223,7 +223,7 @@ def test_publish_cut_during_upload_uploads_again(publish):
     publish._upload_and_clean()
 
     assert publish._upload_to_kaggle.call_count == 2
-    assert PublishState(publish.app_folder).status() == CLEANED
+    assert PublishStateFile(publish.app_folder).status() == CLEANED
 
 
 def test_next_days_publish_uploads_again(publish):

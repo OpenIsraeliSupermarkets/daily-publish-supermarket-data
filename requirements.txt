@@ -3,6 +3,7 @@ il-supermarket-parser>=1.0.17
 kagglehub==1.0.0
 schedule==1.2.2
 fastapi[all]==0.109.2
+pydantic>=2.0
 uvicorn==0.29.0
 pymongo==4.6.3
 starlette==0.36.3
