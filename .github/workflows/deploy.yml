@@ -1,15 +1,23 @@
-name: Production | Deploy
+name: Deploy
 
-# Deploys a release on home-server: the API and the data-fetcher, both from
-# images published by release.yml (nothing is built on the runner).
+# Deploys the API and the data-fetcher, to one of two places (#227):
+#   production  home-server (runner label `production`), images published by
+#               release.yml. Called by release.yml with the new tag, or run by
+#               hand (default tag: VERSION on main).
+#   staging     the `testing` runner, on every push to develop while the
+#               repository variable STAGING_RUNNER_UP is "true" (the machine
+#               is temporary; with the variable unset a push deploys nothing,
+#               instead of queueing jobs for a runner that is gone). Images are
+#               built there from develop, the fetcher publishes to the test
+#               Kaggle dataset, and Discord is off. develop is tried here for
+#               a day or two before it goes to main.
 #
-# Called by release.yml with the new tag, or run by hand (default tag: VERSION
-# on main):
+# What it does:
 #   action=deploy  1. api: restart the API on the release
 #                  2. fetcher: stop the running fetcher, start the release in
 #                     persist mode (#214), check it is healthy, roll back if not
-#   action=stop    stop the fetcher and leave it stopped (e.g. for maintenance
-#                  on home-server); the API is not touched
+#   action=stop    stop the fetcher and leave it stopped (e.g. for maintenance);
+#                  the API is not touched
 #   action=clean   stop the fetcher, delete the dumps and all source data once,
 #                  start it again (called by manual_clean.yml); the API is not
 #                  touched
@@ -19,8 +27,15 @@ name: Production | Deploy
 # any moment: the fetcher exits at once, and the next start resumes the step
 # it was in from that step's own progress (#211).
 on:
+  push:
+    branches: [develop]
   workflow_dispatch:
     inputs:
+      where:
+        description: "production (default) or staging (the testing runner, this branch's code)"
+        type: choice
+        options: [production, staging]
+        default: production
       action:
         description: "deploy (default), stop or clean (fetcher only)"
         type: choice
@@ -42,18 +57,53 @@ on:
 permissions:
   contents: read
 
-# Never two deploys at the same time.
+# Never two deploys to the same place at the same time.
 concurrency:
-  group: prod-deploy
+  group: deploy-${{ (github.event_name == 'push' || inputs.where == 'staging') && 'staging' || 'production' }}
   cancel-in-progress: false
 
 jobs:
+  # ---- 0. Where to deploy, and what -------------------------------------
+  # A push to develop, or a run by hand with where=staging, is staging;
+  # anything else is production. A push has no inputs, so the action defaults
+  # to deploy.
+  target:
+    runs-on: ubuntu-24.04
+    outputs:
+      staging: ${{ steps.pick.outputs.staging }}
+      runner: ${{ steps.pick.outputs.runner }}
+      dataset: ${{ steps.pick.outputs.dataset }}
+      tag: ${{ steps.pick.outputs.tag }}
+      action: ${{ steps.pick.outputs.action }}
+      skip: ${{ steps.pick.outputs.skip }}
+    steps:
+      - id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.where }}" = "staging" ]; then
+            echo "staging=true" >> $GITHUB_OUTPUT
+            echo "runner=testing" >> $GITHUB_OUTPUT
+            echo "dataset=erlichsefi/test-super-dataset-2" >> $GITHUB_OUTPUT
+            echo "tag=dev-${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
+          else
+            echo "staging=false" >> $GITHUB_OUTPUT
+            echo "runner=production" >> $GITHUB_OUTPUT
+            echo "dataset=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_OUTPUT
+            echo "tag=${{ inputs.tag }}" >> $GITHUB_OUTPUT
+          fi
+          echo "action=${{ inputs.action || 'deploy' }}" >> $GITHUB_OUTPUT
+          # A push while the staging machine is gone deploys nothing.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ vars.STAGING_RUNNER_UP }}" != "true" ]; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "STAGING_RUNNER_UP is not true: no staging deploy for this push"
+          fi
+
   # ---- 1. The API -------------------------------------------------------
   api:
-    if: inputs.action == 'deploy'
+    needs: target
+    if: needs.target.outputs.skip != 'true' && needs.target.outputs.action == 'deploy'
     runs-on:
       - self-hosted
-      - production
+      - ${{ needs.target.outputs.runner }}
 
     steps:
       - uses: actions/checkout@v4
@@ -76,20 +126,29 @@ jobs:
           echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
           echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
           echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
-          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
+          echo "KAGGLE_DATASET_REMOTE_NAME=${{ needs.target.outputs.dataset }}" >> $GITHUB_ENV
           echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
-          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
+          # Staging never posts to the prod alerts channel.
+          echo "DISCORD_WEBHOOK_URL=${{ needs.target.outputs.staging != 'true' && secrets.DISCORD_WEBHOOK_URL || '' }}" >> $GITHUB_ENV
+          echo "STAGING=${{ needs.target.outputs.staging }}" >> $GITHUB_ENV
 
       - name: Resolve the release
         run: |
-          tag="${{ inputs.tag }}"
+          tag="${{ needs.target.outputs.tag }}"
           [ -n "$tag" ] || tag="v$(tr -d '[:space:]' < VERSION)"
           echo "Using release $tag"
           echo "IMAGE_TAG=$tag" >> $GITHUB_ENV
 
-      # Step 2: pull first, so the API is never stopped for a missing image.
-      - name: Pull the API image
-        run: docker compose pull api
+      # Step 2: get the image first, so the API is never stopped for a missing
+      # one: built here from develop on staging, pulled from the release on
+      # production.
+      - name: Get the API image
+        run: |
+          if [ "$STAGING" = "true" ]; then
+            docker compose build api
+          else
+            docker compose pull api
+          fi
 
       # Step 3: stop only the API. `down --remove-orphans` would also stop the
       # persistent data-fetcher and Mongo (#214).
@@ -110,10 +169,12 @@ jobs:
 
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
+    needs: target
+    if: needs.target.outputs.skip != 'true'
     runs-on:
       - self-hosted
-      - production
-    # Pull (up to 10 min), stop (2 min), start and wait for healthy (10 min),
+      - ${{ needs.target.outputs.runner }}
+    # Get the image (pull up to 10 min, or build on staging), stop (2 min), start and wait for healthy (10 min),
     # and a roll back if it is not.
     timeout-minutes: 40
     steps:
@@ -133,9 +194,11 @@ jobs:
           echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
           echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
           echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
-          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
+          echo "KAGGLE_DATASET_REMOTE_NAME=${{ needs.target.outputs.dataset }}" >> $GITHUB_ENV
           echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
-          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
+          # Staging never posts to the prod alerts channel.
+          echo "DISCORD_WEBHOOK_URL=${{ needs.target.outputs.staging != 'true' && secrets.DISCORD_WEBHOOK_URL || '' }}" >> $GITHUB_ENV
+          echo "STAGING=${{ needs.target.outputs.staging }}" >> $GITHUB_ENV
           echo "NUM_OF_PROCESSES=${{ vars.NUM_OF_PROCESSES || '5' }}" >> $GITHUB_ENV
           echo "NUM_OF_PARSING_PROCESSES=${{ vars.NUM_OF_PARSING_PROCESSES }}" >> $GITHUB_ENV
           echo "DATA_FETCHER_MEMORY_LIMIT=${{ vars.DATA_FETCHER_MEMORY_LIMIT || '4G' }}" >> $GITHUB_ENV
@@ -155,7 +218,7 @@ jobs:
 
       - name: Resolve the release
         run: |
-          tag="${{ inputs.tag }}"
+          tag="${{ needs.target.outputs.tag }}"
           [ -n "$tag" ] || tag="v$(tr -d '[:space:]' < VERSION)"
           echo "Using release $tag"
           echo "IMAGE_TAG=$tag" >> $GITHUB_ENV
@@ -169,11 +232,16 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      # Step 2: pull first, so the fetcher is never stopped for an image that
-      # isn't there. release.yml pushes it just before; retry while it lands.
-      - name: Pull the release
-        if: inputs.action != 'stop'
+      # Step 2: get the image first, so the fetcher is never stopped for one
+      # that isn't there. Staging builds it here from develop. Production pulls
+      # it; release.yml pushes it just before, so retry while it lands.
+      - name: Get the fetcher image
+        if: needs.target.outputs.action != 'stop'
         run: |
+          if [ "$STAGING" = "true" ]; then
+            docker compose build data_processor
+            exit 0
+          fi
           for i in 1 2 3 4 5 6 7 8 9 10; do
             docker compose pull data_processor && exit 0
             echo "Image not available yet, retrying in 60s ($i/10)"; sleep 60
@@ -196,24 +264,24 @@ jobs:
       # once in its place, then go on to start it again. No restart policy, so
       # it exits when done; a failed clean fails the job before the restart.
       - name: Clean the dumps and all source data once
-        if: inputs.action == 'clean'
+        if: needs.target.outputs.action == 'clean'
         run: |
           OPERATION=clean_dump_files,clean_all_source_data DATA_FETCHER_RESTART=no \
             docker compose up --no-build --no-deps --force-recreate --exit-code-from data_processor data_processor
 
       - name: Make sure Mongo is up
-        if: inputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop'
         run: docker compose up -d mongodb
 
       # Step 4: start the release in persist mode.
       - name: Start the fetcher
-        if: inputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop'
         run: docker compose up -d --no-build --no-deps --force-recreate data_processor
 
       # Step 5: it must report healthy within 10 minutes, or the previous
       # release goes back and this job fails.
       - name: Check it is healthy, roll back if not
-        if: inputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop'
         run: |
           for i in $(seq 1 60); do
             state=$(docker inspect -f '{{.State.Health.Status}}' data-fetcher 2>/dev/null || echo missing)
