@@ -18,6 +18,7 @@ from managers.quality_indicators import (
 )
 from remotes import KaggleUploader, MongoDbUploader
 from utils import now
+from utils.publish_state import CLEANED, UPLOADED, PublishStateFile
 
 
 class BaseSupermarketDataPublisher:
@@ -259,28 +260,35 @@ class BaseSupermarketDataPublisher:
         # if not, "compose" will clean it next time
         database.clean()
 
-    def _upload_and_clean(self, compose=True):
+    def _upload_and_clean(self):
         """
-        Upload data to Kaggle and clean up afterward, regardless of success.
+        Upload data to Kaggle, then clean the source data (#211).
 
-        Args:
-            compose: Whether to compose the dataset before uploading (default: True).
-                     This parameter is maintained for compatibility but is not used
-                     in the current implementation.
+        Each action is recorded in app_data/publish_state.json after it is
+        done, so a publish cut at any point picks up where it stopped: after
+        the upload it only cleans. A failed upload raises and keeps the source
+        data, so the next try uploads the same data.
 
         Raises:
             ValueError: If uploading to Kaggle fails.
         """
-        try:
-            # compose parameter is maintained for API compatibility
-            # but is not used in current implementation
-            self._upload_to_kaggle()
-        except Exception as e:
-            Logger.error("Failed to upload to kaggle")
-            raise e
-        finally:
-            # clean data allways after uploading
-            self._clean_all_source_data()
+        publish_state = PublishStateFile(self.app_folder)
+
+        # 1. Upload, unless the last publish already did and was cut before
+        #    it cleaned.
+        if publish_state.status() == UPLOADED:
+            Logger.info("The last publish already uploaded; only cleaning")
+        else:
+            try:
+                self._upload_to_kaggle()
+            except Exception as e:
+                Logger.error("Failed to upload to kaggle; the source data is kept")
+                raise e
+            publish_state.record(UPLOADED, now())
+
+        # 2. Clean the source data, now that it is on Kaggle.
+        self._clean_all_source_data()
+        publish_state.record(CLEANED, now())
 
     def _clean_all_dump_files(self):
         """
