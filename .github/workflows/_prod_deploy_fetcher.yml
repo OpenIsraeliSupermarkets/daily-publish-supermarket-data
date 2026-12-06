@@ -6,8 +6,8 @@ name: Production | Deploy persistent fetcher
 #
 # Called by release.yml with the new tag, or run by hand:
 #   action=deploy  stop the running fetcher, start the release, check it
-#   action=stop    stop it and leave it stopped (e.g. before a manual
-#                  one-shot run of Scrape or Publishing)
+#   action=stop    stop it and leave it stopped (e.g. for maintenance on
+#                  home-server)
 #
 # A stop is safe at any moment: the fetcher exits at once, and the next start
 # resumes the step it was in from that step's own progress (#211).
@@ -32,7 +32,7 @@ on:
 permissions:
   contents: read
 
-# Never two deploys, or a deploy and a manual run, at the same time.
+# Never two deploys at the same time.
 concurrency:
   group: prod-fetcher
   cancel-in-progress: false
@@ -48,8 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Step 1: the same settings template.yml gives a one-shot run, plus the
-      # persist-mode ones.
+      # Step 1: the fetcher's settings, including the persist-mode ones.
       - name: Settings
         run: |
           echo "ENABLED_SCRAPERS=${{ secrets.ENABLED_SCRAPERS }}" >> $GITHUB_ENV

@@ -9,9 +9,8 @@
   - Logs go to Docker's json-file driver (5 x 50 MB); `LOG_FILE=` turns off the in-container `logging.log`.
   - `restart: unless-stopped` brings it back after a crash or a reboot. `stop_grace_period: 120s`: SIGTERM exits at once, and every step resumes from its own progress on the next start (#211).
 - **Release:** `release.yml` calls the deploy workflow with the new tag. It pulls the image first, stops the running fetcher (`docker stop --time 120`), starts the new release and waits up to 10 minutes for it to report healthy. If it doesn't, the previous release is started again and the job fails.
-- **Manual one-shot runs** (Force Refresh API, Manual Clean, and the old Scrape and Publishing workflows; Publishing Retry and Emergency Upload were removed in #215) still work, but `template.yml` refuses to start while the persistent fetcher runs. Run the deploy workflow with `action=stop` first and with `action=deploy` afterwards.
+- **The one-shot prod workflows are removed** (Sefi, 2026-12-06): `_prod_scrape.yml`, `_prod_publishing.yml`, `force_refresh_api.yml`, `manual_clean.yml`, `restart_mongo.yml`, their shared `template.yml`, and the unused `_stage_deploy.yml`. Publishing Retry and Emergency Upload went in #215. The persistent fetcher is the only prod run; `action=stop` on the deploy workflow stops it for maintenance. Their past runs stay in the Actions history.
 - **The API deploy** no longer runs `docker compose down --remove-orphans`, which would have stopped the fetcher and Mongo. It stops and recreates only `api`.
-- **Schedules removed** from `_prod_scrape.yml` and `_prod_publishing.yml`; both keep `workflow_dispatch`.
 - **Alerts:** a failed operation logs an ERROR, which goes to Discord as today (`DISCORD_WEBHOOK_URL`). Grafana monitoring (#213, #222) comes after the cut-over (Sefi, 2026-12-06): until then nothing alerts on a fetcher that stopped or never scrapes, so check the deploy's health step and `docker ps` on home-server.
 
 **Before cut-over:** the Kaggle index timestamp fix (#216, PR #226), so each version gets its own upload time in a long-running process.
