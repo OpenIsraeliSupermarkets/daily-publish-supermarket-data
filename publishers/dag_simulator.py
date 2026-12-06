@@ -177,9 +177,27 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
         )
         return failed, results
 
+    def _execute_final_operations(self, final_operations):
+        """Run the final operations; record the day when none failed (#211).
+
+        A failed publish leaves the day unrecorded, so the next iteration
+        tries again; the publishing step keeps its own progress.
+        """
+        failed = self._execute_iteration(final_operations)
+        if not failed:
+            self.dag_state.record_final_day(self.last_execution_time.date())
+
     def _should_execute_final_operations(self, should_execute_final_operations):
         """Return True if the repeat condition is met"""
         if should_execute_final_operations == "EOD":
+            # Once the final operations finished on some day, run them on the
+            # first iteration of any later day, even after a restart (#211).
+            final_day = self.dag_state.final_day()
+            if final_day is not None:
+                return final_day < self._now().date()
+            # Never finished (a fresh install): wait for the first iteration
+            # that crosses midnight, so a deploy at noon doesn't publish half
+            # a day.
             return (
                 self.last_execution_time
                 and self.last_execution_time.date() < self._now().date()
@@ -227,6 +245,12 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
             f"Executing operations with second_to_wait_between_opreation={second_to_wait_between_opreation}s wait time between operations and second_to_wait_after_final_operations={second_to_wait_after_final_operations}s wait time after final operations"
         )
 
+        # A stop cut the final operations (the publish): finish them first.
+        # A cut of the other operations resumes on the loop's first run.
+        if final_operations and self.dag_state.cut_dag() == final_operations:
+            Logger.info("The final operations were cut; finishing them first")
+            self._execute_final_operations(final_operations)
+
         while not self._should_stop_dag(should_stop_dag):
             # execute operations until final operations are executed
             while True:
@@ -249,7 +273,7 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
 
             Logger.info(f"Executing final operations")
             if final_operations:
-                self._execute_iteration(final_operations)
+                self._execute_final_operations(final_operations)
                 Logger.info(
                     f"Waiting {second_to_wait_after_final_operations} seconds after final operations"
                 )
