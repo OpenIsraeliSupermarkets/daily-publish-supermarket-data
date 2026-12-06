@@ -8,6 +8,8 @@ name: Production | Deploy persistent fetcher
 #   action=deploy  stop the running fetcher, start the release, check it
 #   action=stop    stop it and leave it stopped (e.g. for maintenance on
 #                  home-server)
+#   action=clean   stop it, delete the dumps and all source data once, and
+#                  start it again (called by manual_clean.yml)
 #
 # A stop is safe at any moment: the fetcher exits at once, and the next start
 # resumes the step it was in from that step's own progress (#211).
@@ -27,7 +29,10 @@ on:
     inputs:
       tag:
         type: string
-        required: true
+        default: ""
+      action:
+        type: string
+        default: deploy
 
 permissions:
   contents: read
@@ -120,6 +125,15 @@ jobs:
           else
             echo "No fetcher running"
           fi
+
+      # Step 3b (action=clean only): with the fetcher stopped, run the clean
+      # once in its place, then go on to start it again. No restart policy, so
+      # it exits when done; a failed clean fails the job before the restart.
+      - name: Clean the dumps and all source data once
+        if: inputs.action == 'clean'
+        run: |
+          OPERATION=clean_dump_files,clean_all_source_data DATA_FETCHER_RESTART=no \
+            docker compose up --no-build --no-deps --force-recreate --exit-code-from data_processor data_processor
 
       - name: Make sure Mongo is up
         if: inputs.action != 'stop'
