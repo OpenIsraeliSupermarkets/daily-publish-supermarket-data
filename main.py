@@ -8,7 +8,6 @@ from publishers import SupermarketDataPublisherInterface, SupermarketDataPublish
 import os
 import sys
 import datetime
-from utils import now
 from utils import Logger, exit_cleanly_on_sigterm, use_forkserver
 import datetime
 import pytz
@@ -144,7 +143,8 @@ if __name__ == "__main__":
         enabled_file_types=enabled_file_types,
         long_term_db_target=KaggleUploader(
             dataset_remote_name=os.environ["KAGGLE_DATASET_REMOTE_NAME"],
-            when=when if when else now(),
+            # None unless WHEN is set: each publish then stamps its own time (#216)
+            when=when,
         ),
         short_term_db_target=output_short_term_destination_from_env(
             os.environ.get("OUTPUT_DESTINATION", "mongo")
