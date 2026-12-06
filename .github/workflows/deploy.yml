@@ -1,0 +1,231 @@
+name: Production | Deploy
+
+# Deploys a release on home-server: the API and the data-fetcher, both from
+# images published by release.yml (nothing is built on the runner).
+#
+# Called by release.yml with the new tag, or run by hand (default tag: VERSION
+# on main):
+#   action=deploy  1. api: restart the API on the release
+#                  2. fetcher: stop the running fetcher, start the release in
+#                     persist mode (#214), check it is healthy, roll back if not
+#   action=stop    stop the fetcher and leave it stopped (e.g. for maintenance
+#                  on home-server); the API is not touched
+#   action=clean   stop the fetcher, delete the dumps and all source data once,
+#                  start it again (called by manual_clean.yml); the API is not
+#                  touched
+#
+# In persist mode the fetcher scrapes, converts and updates the API every 30
+# minutes, and publishes to Kaggle once a day after midnight. A stop is safe at
+# any moment: the fetcher exits at once, and the next start resumes the step
+# it was in from that step's own progress (#211).
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy (default), stop or clean (fetcher only)"
+        type: choice
+        options: [deploy, stop, clean]
+        default: deploy
+      tag:
+        description: "Release tag to deploy, e.g. v1.2.3 (default: VERSION on main)"
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ""
+      action:
+        type: string
+        default: deploy
+
+permissions:
+  contents: read
+
+# Never two deploys at the same time.
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+
+jobs:
+  # ---- 1. The API -------------------------------------------------------
+  api:
+    if: inputs.action == 'deploy'
+    runs-on:
+      - self-hosted
+      - production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@f054a8b539a109f9f41c372932f1ae047eff08c9
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # Step 1: the API's settings.
+      - name: Settings
+        run: |
+          echo "APP_DATA_PATH=${{ runner.workspace }}/app_data" >> $GITHUB_ENV
+          echo "MONGO_DATA_PATH=${{ runner.workspace }}/mongo_data" >> $GITHUB_ENV
+          echo "MONGO_URL=${{ secrets.MONGO_URL }}" >> $GITHUB_ENV
+          echo "MONGO_PORT=${{ secrets.MONGO_PORT }}" >> $GITHUB_ENV
+          echo "MONGODB_URI=${{ secrets.MONGODB_URI }}" >> $GITHUB_ENV
+          echo "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" >> $GITHUB_ENV
+          echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> $GITHUB_ENV
+          echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
+          echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
+          echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
+          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
+          echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
+          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
+
+      - name: Resolve the release
+        run: |
+          tag="${{ inputs.tag }}"
+          [ -n "$tag" ] || tag="v$(tr -d '[:space:]' < VERSION)"
+          echo "Using release $tag"
+          echo "IMAGE_TAG=$tag" >> $GITHUB_ENV
+
+      # Step 2: pull first, so the API is never stopped for a missing image.
+      - name: Pull the API image
+        run: docker compose pull api
+
+      # Step 3: stop only the API. `down --remove-orphans` would also stop the
+      # persistent data-fetcher and Mongo (#214).
+      - name: Stop the old API
+        run: docker compose rm --stop --force api
+
+      # Step 4: start it again, with its folders and Mongo in place.
+      - name: Make sure the folders exist
+        run: mkdir -p "$APP_DATA_PATH" "$MONGO_DATA_PATH"
+
+      - name: Make sure Docker and Mongo are up
+        run: |
+          systemctl start docker || true
+          docker compose up -d mongodb
+
+      - name: Start the API
+        run: docker compose up -d --no-build api
+
+  # ---- 2. The data-fetcher ----------------------------------------------
+  fetcher:
+    runs-on:
+      - self-hosted
+      - production
+    # Pull (up to 10 min), stop (2 min), start and wait for healthy (10 min),
+    # and a roll back if it is not.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      # Step 1: the fetcher's settings, including the persist-mode ones.
+      - name: Settings
+        run: |
+          echo "ENABLED_SCRAPERS=${{ secrets.ENABLED_SCRAPERS }}" >> $GITHUB_ENV
+          echo "ENABLED_FILE_TYPES=${{ secrets.ENABLED_FILE_TYPES }}" >> $GITHUB_ENV
+          echo "LIMIT=${{ secrets.LIMIT }}" >> $GITHUB_ENV
+          echo "APP_DATA_PATH=${{ runner.workspace }}/app_data" >> $GITHUB_ENV
+          echo "MONGO_DATA_PATH=${{ runner.workspace }}/mongo_data" >> $GITHUB_ENV
+          echo "MONGO_URL=${{ secrets.MONGO_URL }}" >> $GITHUB_ENV
+          echo "MONGO_PORT=${{ secrets.MONGO_PORT }}" >> $GITHUB_ENV
+          echo "MONGODB_URI=${{ secrets.MONGODB_URI }}" >> $GITHUB_ENV
+          echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
+          echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
+          echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
+          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
+          echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
+          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
+          echo "NUM_OF_PROCESSES=${{ vars.NUM_OF_PROCESSES || '5' }}" >> $GITHUB_ENV
+          echo "NUM_OF_PARSING_PROCESSES=${{ vars.NUM_OF_PARSING_PROCESSES }}" >> $GITHUB_ENV
+          echo "DATA_FETCHER_MEMORY_LIMIT=${{ vars.DATA_FETCHER_MEMORY_LIMIT || '4G' }}" >> $GITHUB_ENV
+          echo "RE_DOWNLOAD_UNPARSED=${{ vars.RE_DOWNLOAD_UNPARSED || 'false' }}" >> $GITHUB_ENV
+          # Persist mode: loop forever, publish once a day, 30 min between runs.
+          echo "OPERATION=" >> $GITHUB_ENV
+          echo "STOP_DAG_CONDITION=NEVER" >> $GITHUB_ENV
+          echo "EXEC_FINAL_OPERATIONS_CONDITION=EOD" >> $GITHUB_ENV
+          echo "SECOND_TO_WAIT_BETWEEN_OPERATIONS=1800" >> $GITHUB_ENV
+          echo "SECOND_TO_WAIT_AFTER_FINAL_OPERATIONS=0" >> $GITHUB_ENV
+          # Restart after a crash or reboot. Every step resumes from its own
+          # progress (#211), so a stop needs no long grace.
+          echo "DATA_FETCHER_RESTART=unless-stopped" >> $GITHUB_ENV
+          echo "DATA_FETCHER_STOP_GRACE=120s" >> $GITHUB_ENV
+          # Docker rotates stdout; no ever-growing logging.log in the container.
+          echo "LOG_FILE=" >> $GITHUB_ENV
+
+      - name: Resolve the release
+        run: |
+          tag="${{ inputs.tag }}"
+          [ -n "$tag" ] || tag="v$(tr -d '[:space:]' < VERSION)"
+          echo "Using release $tag"
+          echo "IMAGE_TAG=$tag" >> $GITHUB_ENV
+          # The release running now, to roll back to if the new one fails.
+          previous=$(docker inspect -f '{{.Config.Image}}' data-fetcher 2>/dev/null | sed -n 's/.*://p')
+          echo "PREVIOUS_TAG=$previous" >> $GITHUB_ENV
+          echo "Running now: ${previous:-nothing}"
+
+      - uses: docker/login-action@f054a8b539a109f9f41c372932f1ae047eff08c9
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # Step 2: pull first, so the fetcher is never stopped for an image that
+      # isn't there. release.yml pushes it just before; retry while it lands.
+      - name: Pull the release
+        if: inputs.action != 'stop'
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            docker compose pull data_processor && exit 0
+            echo "Image not available yet, retrying in 60s ($i/10)"; sleep 60
+          done
+          exit 1
+
+      # Step 3: stop. Docker sends SIGTERM and the fetcher exits at once; the
+      # next start resumes the step it was in from that step's progress (#211).
+      - name: Stop the running fetcher safely
+        run: |
+          if [ "$(docker inspect -f '{{.State.Running}}' data-fetcher 2>/dev/null)" = "true" ]; then
+            echo "Current operation: $(python3 -c "import json;print(json.load(open('$APP_DATA_PATH/heartbeat.json')).get('current_operation'))" 2>/dev/null || echo unknown)"
+            docker stop --time 120 data-fetcher
+            echo "Stopped with exit code $(docker inspect -f '{{.State.ExitCode}}' data-fetcher)"
+          else
+            echo "No fetcher running"
+          fi
+
+      # Step 3b (action=clean only): with the fetcher stopped, run the clean
+      # once in its place, then go on to start it again. No restart policy, so
+      # it exits when done; a failed clean fails the job before the restart.
+      - name: Clean the dumps and all source data once
+        if: inputs.action == 'clean'
+        run: |
+          OPERATION=clean_dump_files,clean_all_source_data DATA_FETCHER_RESTART=no \
+            docker compose up --no-build --no-deps --force-recreate --exit-code-from data_processor data_processor
+
+      - name: Make sure Mongo is up
+        if: inputs.action != 'stop'
+        run: docker compose up -d mongodb
+
+      # Step 4: start the release in persist mode.
+      - name: Start the fetcher
+        if: inputs.action != 'stop'
+        run: docker compose up -d --no-build --no-deps --force-recreate data_processor
+
+      # Step 5: it must report healthy within 10 minutes, or the previous
+      # release goes back and this job fails.
+      - name: Check it is healthy, roll back if not
+        if: inputs.action != 'stop'
+        run: |
+          for i in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' data-fetcher 2>/dev/null || echo missing)
+            echo "health: $state"
+            [ "$state" = "healthy" ] && exit 0
+            [ "$state" = "unhealthy" ] && break
+            sleep 10
+          done
+          echo "::error::data-fetcher $IMAGE_TAG did not become healthy"
+          docker logs --tail 100 data-fetcher || true
+          if [ -n "$PREVIOUS_TAG" ] && [ "$PREVIOUS_TAG" != "$IMAGE_TAG" ]; then
+            echo "Rolling back to $PREVIOUS_TAG"
+            IMAGE_TAG="$PREVIOUS_TAG" docker compose up -d --no-build --no-deps --force-recreate data_processor
+          fi
+          exit 1
