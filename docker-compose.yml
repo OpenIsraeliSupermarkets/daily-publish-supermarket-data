@@ -63,7 +63,7 @@ services:
     depends_on:
       - mongodb
     # One-shot runs (CI) keep the defaults. Persist mode on
-    # home-server (_prod_deploy_fetcher.yml, #214) sets restart to
+    # home-server (deploy.yml, #214) sets restart to
     # unless-stopped and a 120 s stop grace; a stop exits at once and the next
     # start resumes where it was (#211).
     restart: ${DATA_FETCHER_RESTART:-no}

@@ -12,7 +12,7 @@ The code is used from:
 
 [Link to Kaggle Dataset](https://www.kaggle.com/datasets/erlichsefi/israeli-supermarkets-2024)
 
-[![Persistent Fetcher Deploy Status](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/_prod_deploy_fetcher.yml/badge.svg)](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/_prod_deploy_fetcher.yml)
+[![Deploy Status](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/deploy.yml/badge.svg)](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/deploy.yml)
 
 ---
 
@@ -239,7 +239,7 @@ Testing:
 - `KAFKA_MAX_PENDING_ROWS` - Streamed rows waiting for an ack before the push waits (default: 100000)
 
 ### Memory controls
-`scraping` writes the downloaded files to `dumps/`, `converting` parses them into CSV files in `outputs/`, and `api_update` pushes the CSV files to the short-term database. Files move between the stages on disk, so memory is roughly the number of processes times the file each one is handling. Production values are set in `.github/workflows/_prod_deploy_fetcher.yml` and can be overridden with repository variables of the same name.
+`scraping` writes the downloaded files to `dumps/`, `converting` parses them into CSV files in `outputs/`, and `api_update` pushes the CSV files to the short-term database. Files move between the stages on disk, so memory is roughly the number of processes times the file each one is handling. Production values are set in `.github/workflows/deploy.yml` and can be overridden with repository variables of the same name.
 
 - `NUM_OF_PROCESSES` - Scraper pool size (default: 5).
 - `NUM_OF_PARSING_PROCESSES` - Parser pool size (default: `NUM_OF_PROCESSES`). Each process holds the file it is parsing.
