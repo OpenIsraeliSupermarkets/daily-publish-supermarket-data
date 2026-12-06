@@ -65,7 +65,7 @@ jobs:
         run: |
           ./scripts/build_docker.sh --push --target data_processing --tag latest
 
-      # raw-data-api (api.py), deployed by _prod_deploy_api.yml
+      # raw-data-api (api.py), deployed by deploy.yml
       - name: Build and push API image with version tag
         run: |
           ./scripts/build_docker.sh --push --image erlichsefi/raw-data-api --target serving --tag ${{ steps.version.outputs.tag }}

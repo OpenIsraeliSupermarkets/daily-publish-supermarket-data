@@ -112,11 +112,13 @@ jobs:
           git commit -m "chore: release $TAG [skip ci]"
           git push origin HEAD:main
 
-  # Deploy the API image just published (the VERSION commit is [skip ci], so
-  # nothing else would trigger it).
-  deploy_api:
+  # Deploy the release just published: the API, then the persistent fetcher
+  # (#214). The VERSION commit is [skip ci], so nothing else would trigger it.
+  # Stopping the fetcher is safe at any moment: the next start resumes where
+  # it was (#211).
+  deploy:
     needs: [version, release]
-    uses: ./.github/workflows/_prod_deploy_api.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       tag: ${{ needs.version.outputs.tag }}
     secrets: inherit
