@@ -4,7 +4,8 @@
 // What it sends:
 //   - metrics: host memory, swap, OOM kills, disk and load; memory, CPU and
 //     start time per container; and when each fetcher operation last
-//     succeeded and failed (app_data/metrics/fetcher.prom). About 80 series.
+//     succeeded and failed (app_data/metrics/fetcher.prom), and the health
+//     monitor's last result (fetcher_health.prom). About 80 series.
 //   - logs: the data-fetcher container's output, kept 14 days in Grafana
 //     Cloud (free tier: 50 GB a month). Each line of a persist-mode run
 //     starts with "[run=<id> ops=<operations>]"; "run" becomes structured
@@ -62,7 +63,7 @@ prometheus.scrape "containers" {
 prometheus.relabel "keep_needed" {
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|node_memory_(MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_vmstat_oom_kill|node_filesystem_(avail|size)_bytes|node_load(1|5)|container_(memory_working_set_bytes|spec_memory_limit_bytes|cpu_usage_seconds_total|start_time_seconds)|fetcher_operation_last_(success|failure)_timestamp_seconds"
+		regex         = "up|node_memory_(MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_vmstat_oom_kill|node_filesystem_(avail|size)_bytes|node_load(1|5)|container_(memory_working_set_bytes|spec_memory_limit_bytes|cpu_usage_seconds_total|start_time_seconds)|fetcher_operation_last_(success|failure)_timestamp_seconds|fetcher_healthy|fetcher_health_checked_timestamp_seconds"
 		action        = "keep"
 	}
 

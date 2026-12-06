@@ -2,7 +2,7 @@
 
 import json
 
-from utils.run_metrics import record_operation_result
+from utils.run_metrics import record_health, record_operation_result
 
 
 def _prom(tmp_path):
@@ -50,3 +50,10 @@ def test_an_unwritable_folder_never_raises(tmp_path):
     blocker.write_text("x", "utf-8")
     # app_folder is a file: the metrics folder can't be made.
     record_operation_result(str(blocker), "scraping", True)
+
+
+def test_health_is_written_for_grafana(tmp_path):
+    record_health(str(tmp_path), healthy=False, when=1764800000)
+    text = (tmp_path / "metrics" / "fetcher_health.prom").read_text(encoding="utf-8")
+    assert "fetcher_healthy 0\n" in text
+    assert "fetcher_health_checked_timestamp_seconds 1764800000\n" in text

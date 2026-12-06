@@ -9,6 +9,12 @@ missed-run alerts check it (supermarket-pipeline #154). For example:
 
 The values are kept in `metrics/fetcher_operations.json` too, so each write
 keeps the other operations' values, across restarts.
+
+The health monitor (#192) also writes `fetcher_health.prom` every minute, for
+the container-health alert:
+
+    fetcher_healthy 1
+    fetcher_health_checked_timestamp_seconds 1764800000
 """
 
 import json
@@ -20,6 +26,7 @@ from utils.logging_config import Logger
 METRICS_FOLDER = "metrics"
 STATE_FILE = "fetcher_operations.json"
 PROM_FILE = "fetcher.prom"
+HEALTH_PROM_FILE = "fetcher_health.prom"
 
 
 def _write_atomically(path, text):
@@ -72,3 +79,26 @@ def record_operation_result(app_folder, operation, success, when=None):
         _write_atomically(os.path.join(folder, PROM_FILE), render(state))
     except Exception as e:  # pylint: disable=broad-exception-caught
         Logger.error("Can't record the metrics of %s: %s", operation, e)
+
+
+def record_health(app_folder, healthy, when=None):
+    """Write the health monitor's latest result as a textfile.
+
+    A stale timestamp means the monitor, or the whole process, stopped.
+    Never raises: a metrics problem must not stop the health monitor.
+    """
+    try:
+        folder = os.path.join(app_folder, METRICS_FOLDER)
+        os.makedirs(folder, exist_ok=True)
+        checked = when if when is not None else time.time()
+        text = (
+            "# HELP fetcher_healthy 1 when the fetcher's health check passed.\n"
+            "# TYPE fetcher_healthy gauge\n"
+            f"fetcher_healthy {1 if healthy else 0}\n"
+            "# HELP fetcher_health_checked_timestamp_seconds Unix time of the check.\n"
+            "# TYPE fetcher_health_checked_timestamp_seconds gauge\n"
+            f"fetcher_health_checked_timestamp_seconds {checked:.0f}\n"
+        )
+        _write_atomically(os.path.join(folder, HEALTH_PROM_FILE), text)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        Logger.error("Can't record the health metrics: %s", e)
