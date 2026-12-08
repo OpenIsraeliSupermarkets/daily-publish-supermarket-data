@@ -278,7 +278,9 @@ jobs:
 
       - name: Make sure Mongo is up
         if: needs.target.outputs.action != 'stop'
-        run: docker compose up -d mongodb
+        run: |
+          mkdir -p "$APP_DATA_PATH" "$MONGO_DATA_PATH"
+          docker compose up -d mongodb
 
       # Step 4: start the release in persist mode.
       - name: Start the fetcher
