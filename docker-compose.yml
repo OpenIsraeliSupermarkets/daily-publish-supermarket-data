@@ -24,6 +24,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: serving
+      network: host
     container_name: raw-data-api
     ports:
       - "8080:8000"
@@ -59,6 +60,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: data_processing
+      network: host
     container_name: data-fetcher
     depends_on:
       - mongodb
