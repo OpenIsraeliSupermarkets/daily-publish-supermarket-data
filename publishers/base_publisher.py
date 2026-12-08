@@ -151,7 +151,7 @@ class BaseSupermarketDataPublisher:
             )
             task.start(
                 limit=self.limit,
-                when_date=self.when_date if self.when_date else now(backfill_hours=1),
+                when_date=self._scrape_day(),
                 re_download=re_download,
             )
             task.join()
@@ -159,6 +159,27 @@ class BaseSupermarketDataPublisher:
         except Exception as e:
             Logger.error("An error occurred during scraping: %s", e)
             raise e
+
+    def _scrape_day(self):
+        """The day the scraper asks the chains for (#246).
+
+        The scraper takes every file of that day it has not downloaded yet.
+        """
+        # Step 1: a day given by hand (WHEN) wins.
+        if self.when_date:
+            return self.when_date
+
+        # Step 2: normally the day one hour ago, so files a chain posts just
+        # before midnight are still picked up just after it.
+        one_hour_ago = now(backfill_hours=1)
+
+        # Step 3: but a day that was already published is closed. Its files
+        # are on Kaggle and the publish cleaned their download records, so
+        # asking for that day again would download all of it a second time.
+        published = PublishStateFile(self.app_folder).read()
+        if published and one_hour_ago.date() < published.day:
+            return now()
+        return one_hour_ago
 
     def _execute_converting(self):
         """
