@@ -123,7 +123,7 @@ docker run -d \
   -e STOP="EOD" \  # When to execute final operations (options: EOD = End of Day, NEVER)
   -e REPEAT="FOREVER" \  # Whether to repeat the DAG (options: FOREVER, ONCE)
   -e OPERATION="" \  # Optional: Execute specific operations only (comma-separated: scraping,api_update,publishing,clean_dump_files,clean_all_source_data, if not spesificed execute scraping,api_update,clean_dump_files at Stop on publishing,clean_all_source_data. `scraping` scrapes, parses and pushes each row to the short-term database as soon as it is parsed; `api_update` pushes the status files and any file the scraping push did not finish
-  -e WHEN="" \  # Optional: Override timestamp for data processing (ISO format: 2024-01-01T00:00:00)
+  -e WHEN="" \  # Optional, one-shot runs only (OPERATION or STOP_DAG_CONDITION=ONCE): the day to process (ISO format: 2024-01-01T00:00:00)
   -e LOG_LEVEL="INFO" \  # Logging level (options: DEBUG, INFO, WARNING, ERROR)
   -e HEALTHCHECK_MAX_AGE_SECONDS="300" \  # Maximum seconds before healthcheck fails (default: 300)
   -v /path/to/app_data:/app/app_data \  # Mount volume for persistent data
