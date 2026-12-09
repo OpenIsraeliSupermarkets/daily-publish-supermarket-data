@@ -56,6 +56,9 @@ class LargeFilePushManager:
         open_file = None
         total_expected_records = 0
         # Process file in chunks.
+        # Every cell is read as text, exactly as the parser wrote it: pandas
+        # must not guess types per chunk, which turns "00123" into 123 and an
+        # integer column with an empty cell into 123.0 (#256).
         # Only an empty cell is "missing": the CSV is delta-encoded, so an
         # empty cell repeats the row above and is filled by ffill() below.
         # Any text, including "NA", "N/A", "null" or "None", is chain data
@@ -65,6 +68,7 @@ class LargeFilePushManager:
             skiprows=lambda x: x <= last_row + 1,  # skip header and rows up to last_row
             names=header,
             chunksize=self.chunk_size,
+            dtype=str,
             keep_default_na=False,
             na_values=[""],
         ):
