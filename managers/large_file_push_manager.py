@@ -55,12 +55,16 @@ class LargeFilePushManager:
         last_row_saw = None
         open_file = None
         total_expected_records = 0
-        # Process file in chunks
+        # Process file in chunks.
+        # Every cell is read as text, exactly as the parser wrote it: pandas
+        # must not guess types per chunk, which turns "00123" into 123 and an
+        # integer column with an empty cell into 123.0 (#256).
         for chunk in pd.read_csv(
             file_path,
             skiprows=lambda x: x <= last_row + 1,  # skip header and rows up to last_row
             names=header,
             chunksize=self.chunk_size,
+            dtype=str,
         ):
 
             if chunk.empty:
