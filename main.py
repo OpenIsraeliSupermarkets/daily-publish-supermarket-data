@@ -64,21 +64,49 @@ def processing_settings_from_env():
     }
 
 
+def is_persist_mode():
+    """True when the container runs forever (persist mode, #214).
+
+    A run is one-shot when it names its operations (OPERATION) or stops
+    after one pass (STOP_DAG_CONDITION=ONCE); anything else loops forever.
+    """
+    if os.environ.get("OPERATION", "") != "":
+        return False
+    return os.environ.get("STOP_DAG_CONDITION", "NEVER") in ("", "NEVER")
+
+
+def when_from_env():
+    """The fixed day a one-shot run scrapes and publishes (WHEN), or None.
+
+    WHEN and the stop rule go together: a fixed day only makes sense for a
+    run that stops. In persist mode the day comes from the clock on every
+    cycle, so a WHEN there would scrape the same day forever.
+    """
+    # Step 1: no WHEN, nothing to check: the day comes from the clock.
+    when_str = os.environ.get("WHEN", "")
+    if when_str == "":
+        return None
+
+    # Step 2: refuse WHEN in persist mode, before anything runs.
+    if is_persist_mode():
+        raise ValueError(
+            "WHEN is only allowed in a one-shot run (OPERATION set or "
+            "STOP_DAG_CONDITION=ONCE); persist mode takes the day from the clock"
+        )
+
+    # Step 3: parse it; a time with no zone is Israel time.
+    when = datetime.datetime.fromisoformat(when_str.replace("Z", "+00:00"))
+    if when.tzinfo is None:
+        when = pytz.timezone("Asia/Jerusalem").localize(when)
+    return when
+
+
 if __name__ == "__main__":
     exit_cleanly_on_sigterm()
     use_forkserver()
 
-    # Allow providing when from environment variable, otherwise use current time
-    when_str = os.environ.get("WHEN", None)
-    when = None
-    if when_str:
-        # Parse the datetime string from environment variable
-        when = datetime.datetime.fromisoformat(when_str.replace("Z", "+00:00"))
-        if when.tzinfo is None:
-            # If no timezone info, assume Jerusalem timezone
-            import pytz
-
-            when = pytz.timezone("Asia/Jerusalem").localize(when)
+    # The day to scrape: WHEN in a one-shot run, the clock in persist mode
+    when = when_from_env()
 
     processing_settings = processing_settings_from_env()
 
