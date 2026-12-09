@@ -9,6 +9,7 @@ import os
 import sys
 import datetime
 from utils import Logger, exit_cleanly_on_sigterm, use_forkserver
+from utils.run_mode import check_when_matches_run_mode
 import datetime
 import pytz
 
@@ -68,8 +69,17 @@ if __name__ == "__main__":
     exit_cleanly_on_sigterm()
     use_forkserver()
 
+    # WHEN fixes the day, so it only goes with a single-shot run; a persist
+    # run scrapes the current day every cycle. Refuse the mix at start-up.
+    try:
+        run_mode = check_when_matches_run_mode(os.environ)
+    except ValueError as e:
+        Logger.error(str(e))
+        sys.exit(2)
+    Logger.info(f"Run mode: {run_mode}")
+
     # Allow providing when from environment variable, otherwise use current time
-    when_str = os.environ.get("WHEN", None)
+    when_str = os.environ.get("WHEN", None) or None
     when = None
     if when_str:
         # Parse the datetime string from environment variable
