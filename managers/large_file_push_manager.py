@@ -55,12 +55,18 @@ class LargeFilePushManager:
         last_row_saw = None
         open_file = None
         total_expected_records = 0
-        # Process file in chunks
+        # Process file in chunks.
+        # Only an empty cell is "missing": the CSV is delta-encoded, so an
+        # empty cell repeats the row above and is filled by ffill() below.
+        # Any text, including "NA", "N/A", "null" or "None", is chain data
+        # and is kept as is (#255).
         for chunk in pd.read_csv(
             file_path,
             skiprows=lambda x: x <= last_row + 1,  # skip header and rows up to last_row
             names=header,
             chunksize=self.chunk_size,
+            keep_default_na=False,
+            na_values=[""],
         ):
 
             if chunk.empty:
