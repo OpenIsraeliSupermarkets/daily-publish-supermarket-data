@@ -12,6 +12,18 @@ services:
       - MONGO_INITDB_ROOT_USERNAME=${MONGO_USERNAME}
       - MONGO_INITDB_ROOT_PASSWORD=${MONGO_PASSWORD}
     restart: unless-stopped
+    # Each collection and index is an open file: the first full-file
+    # api_update of a day goes past a 1024 default and mongod aborts (#259).
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+    # A crashed mongod can log in a tight loop: cap what Docker keeps (#259).
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     deploy:
       resources:
         limits:
