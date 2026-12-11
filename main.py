@@ -30,6 +30,9 @@ def output_short_term_destination_from_env(output_destination):
         return MongoDbUploader()
     elif output_destination == "file":
         return DummyDocumentDbUploader("./document_db")
+    elif output_destination == "none":
+        # No short-term database (staging, #261): nothing to connect to
+        return None
     else:
         raise ValueError(f"Invalid output destination: {output_destination}")
 
@@ -62,6 +65,38 @@ def processing_settings_from_env():
             "NUM_OF_PARSING_PROCESSES", num_of_processes
         ),
     }
+
+
+# The steps that write to the short-term database (Mongo or Kafka)
+API_OPERATIONS = ("api_update", "reload_complete_api")
+
+
+def loop_operations_from_env():
+    """The steps of each persist-mode cycle.
+
+    With OUTPUT_DESTINATION=none there is no short-term database (staging,
+    #261), so the cycle skips api_update and only feeds the Kaggle publish.
+    """
+    if os.environ.get("OUTPUT_DESTINATION", "mongo") == "none":
+        return "scraping,converting,clean_dump_files"
+    return "scraping,converting,api_update,clean_dump_files"
+
+
+def check_operations_match_destination():
+    """Refuse a one-shot OPERATION that writes to a database that is not there.
+
+    OUTPUT_DESTINATION=none and an api step contradict each other; fail at
+    start instead of half-way through the run.
+    """
+    if os.environ.get("OUTPUT_DESTINATION", "mongo") != "none":
+        return
+    asked = [op.strip() for op in os.environ.get("OPERATION", "").split(",")]
+    refused = [op for op in asked if op in API_OPERATIONS]
+    if refused:
+        raise ValueError(
+            f"OPERATION {','.join(refused)} needs a short-term database, "
+            "but OUTPUT_DESTINATION=none"
+        )
 
 
 def is_persist_mode():
@@ -107,6 +142,9 @@ if __name__ == "__main__":
 
     # The day to scrape: WHEN in a one-shot run, the clock in persist mode
     when = when_from_env()
+
+    # No api step when there is no short-term database (#261)
+    check_operations_match_destination()
 
     processing_settings = processing_settings_from_env()
 
@@ -205,6 +243,7 @@ if __name__ == "__main__":
                 "EXEC_FINAL_OPERATIONS_CONDITION", "EOD"
             ),
             should_stop_dag=os.environ.get("STOP_DAG_CONDITION", "NEVER"),
-            operations="scraping,converting,api_update,clean_dump_files",
+            # Without a short-term database the cycle skips api_update (#261)
+            operations=loop_operations_from_env(),
             final_operations="publishing,clean_all_source_data",
         )
