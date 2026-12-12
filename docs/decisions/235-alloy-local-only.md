@@ -10,3 +10,5 @@
 - **Checked by:** the system test (config parses, Alloy starts, every component healthy).
 
 **To connect later:** add a `prometheus.remote_write` and a `loki.write` with the Grafana Cloud settings from the environment, and point the two `forward_to` lists at them.
+
+**Update (2026-12-12):** connected in #213; see `213-alloy-to-grafana-cloud.md`.

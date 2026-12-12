@@ -1,16 +1,24 @@
-// Grafana Alloy next to the data-fetcher (#235): it collects, but sends
-// nothing anywhere yet. Connecting it to Grafana Cloud is a later step (#213):
-// add a prometheus.remote_write and a loki.write and point the two
-// forward_to lists below at them.
+// Grafana Alloy next to the data-fetcher (#235). It collects on this machine
+// and sends to Grafana Cloud (#213): metrics through prometheus.remote_write,
+// the fetcher's log through loki.write (the last two blocks below).
 //
-// Until then, what it collects can be looked at on the machine itself, in
-// Alloy's web page on http://127.0.0.1:12345 (Graph, and Live debugging on
-// each component).
+// The Grafana Cloud settings come from the environment, which deploy.yml fills
+// from repository secrets. Nothing secret is in this file.
+//
+// Every series and log line carries three labels, so this pipeline never
+// mixes with others in the same Grafana Cloud stack:
+//   pipeline = "daily-publish"
+//   env      = "staging" (push to develop) or "production" (release)
+//   host     = the runner's name (for example "wsl")
+//
+// What it collects can still be looked at on the machine itself, in Alloy's
+// web page on http://127.0.0.1:12345 (Graph, and Live debugging on each
+// component).
 //
 // What it collects:
 //   - host memory, swap, OOM kills, disk and load (node exporter);
 //   - memory, CPU and start time per container (cAdvisor);
-//   - the data-fetcher container's log.
+//   - the data-fetcher container's log, without DEBUG lines.
 
 // Live debugging: lets the web page show the data flowing through each
 // component. Read-only, and only on 127.0.0.1.
@@ -72,8 +80,7 @@ prometheus.relabel "keep_needed" {
 		action = "labeldrop"
 	}
 
-	// Not sent anywhere yet (#213 adds the Grafana Cloud writer here).
-	forward_to = []
+	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
 }
 
 // Step 5: the data-fetcher's log, from Docker. Only that container.
@@ -108,6 +115,41 @@ loki.process "fetcher" {
 		expression = " DEBUG "
 	}
 
-	// Not sent anywhere yet (#213 adds the Grafana Cloud writer here).
-	forward_to = []
+	forward_to = [loki.write.grafana_cloud.receiver]
+}
+
+// Step 7: send to Grafana Cloud (#213). One access-policy token with
+// metrics:write and logs:write serves both writers.
+prometheus.remote_write "grafana_cloud" {
+	external_labels = {
+		pipeline = "daily-publish",
+		env      = coalesce(sys.env("ALLOY_ENV"), "unknown"),
+		host     = coalesce(sys.env("ALLOY_HOST"), "unknown"),
+	}
+
+	endpoint {
+		url = sys.env("GRAFANA_CLOUD_PROMETHEUS_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_CLOUD_PROMETHEUS_USER")
+			password = sys.env("GRAFANA_CLOUD_API_TOKEN")
+		}
+	}
+}
+
+loki.write "grafana_cloud" {
+	external_labels = {
+		pipeline = "daily-publish",
+		env      = coalesce(sys.env("ALLOY_ENV"), "unknown"),
+		host     = coalesce(sys.env("ALLOY_HOST"), "unknown"),
+	}
+
+	endpoint {
+		url = sys.env("GRAFANA_CLOUD_LOKI_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_CLOUD_LOKI_USER")
+			password = sys.env("GRAFANA_CLOUD_API_TOKEN")
+		}
+	}
 }

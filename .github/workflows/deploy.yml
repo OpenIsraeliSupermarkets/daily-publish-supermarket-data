@@ -169,12 +169,25 @@ jobs:
       - name: Start the API
         run: docker compose up -d --no-build api
 
-      # Step 5: Alloy, the metrics and logs collector (#235). It collects on
-      # this machine and sends nothing to Grafana yet. Its host mounts may not
-      # work on the staging Mac, so there it does not fail the deploy.
+      # Step 5: Alloy, the metrics and logs collector (#235). It sends to
+      # Grafana Cloud (#213), labelled env=production and host=<runner name>.
+      # Its host mounts may not work on the staging Mac, so there it does not
+      # fail the deploy.
       - name: Start Alloy
         continue-on-error: ${{ needs.target.outputs.staging == 'true' }}
-        run: docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+        env:
+          GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
+          GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
+          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
+          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
+          GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
+          ALLOY_ENV: ${{ needs.target.outputs.staging == 'true' && 'staging' || 'production' }}
+          ALLOY_HOST: ${{ runner.name }}
+        run: |
+          if [ -z "$GRAFANA_CLOUD_PROMETHEUS_URL" ] || [ -z "$GRAFANA_CLOUD_LOKI_URL" ] || [ -z "$GRAFANA_CLOUD_API_TOKEN" ]; then
+            echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
+          fi
+          docker compose --profile monitoring up -d --no-deps --force-recreate alloy
 
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
@@ -322,9 +335,22 @@ jobs:
           exit 1
 
       # Step 6 (staging only): Alloy, which the api job starts on production
-      # (#235). Its host mounts may not work on the staging machine, so it
-      # does not fail the deploy.
+      # (#235). It sends to Grafana Cloud (#213), labelled env=staging and
+      # host=<runner name>. Its host mounts may not work on the staging
+      # machine, so it does not fail the deploy.
       - name: Start Alloy
         if: needs.target.outputs.staging == 'true' && needs.target.outputs.action == 'deploy'
         continue-on-error: true
-        run: docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+        env:
+          GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
+          GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
+          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
+          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
+          GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
+          ALLOY_ENV: ${{ needs.target.outputs.staging == 'true' && 'staging' || 'production' }}
+          ALLOY_HOST: ${{ runner.name }}
+        run: |
+          if [ -z "$GRAFANA_CLOUD_PROMETHEUS_URL" ] || [ -z "$GRAFANA_CLOUD_LOKI_URL" ] || [ -z "$GRAFANA_CLOUD_API_TOKEN" ]; then
+            echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
+          fi
+          docker compose --profile monitoring up -d --no-deps --force-recreate alloy

@@ -81,13 +81,23 @@ jobs:
         run: ./perf_compare.sh "${{ runner.temp }}/perf/main" "${{ runner.temp }}/perf/pr" "$GITHUB_STEP_SUMMARY"
 
       # Alloy (#235): check that the collector starts and every part of its
-      # config is healthy. It sends nothing to Grafana yet.
+      # config is healthy. The Grafana Cloud writers (#213) point at a closed
+      # local port here, so the test sends nothing anywhere; a writer that
+      # cannot send still reports healthy.
       # Step 1: the config file parses.
       - name: Check the Alloy config syntax
         run: docker run --rm -v "$PWD/observability:/etc/alloy:ro" grafana/alloy:v1.21.3 fmt /etc/alloy/config.alloy
 
       # Step 2: start it the way deploy.yml does, and give it time to read.
       - name: Start Alloy
+        env:
+          GRAFANA_CLOUD_PROMETHEUS_URL: http://127.0.0.1:9/api/prom/push
+          GRAFANA_CLOUD_PROMETHEUS_USER: "0"
+          GRAFANA_CLOUD_LOKI_URL: http://127.0.0.1:9/loki/api/v1/push
+          GRAFANA_CLOUD_LOKI_USER: "0"
+          GRAFANA_CLOUD_API_TOKEN: system-test
+          ALLOY_ENV: system-test
+          ALLOY_HOST: ci
         run: |
           docker compose --profile monitoring up -d --no-deps alloy
           sleep 20
