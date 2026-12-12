@@ -40,7 +40,7 @@
         "current": {},
         "hide": 0,
         "refresh": 1,
-        "regex": "",
+        "regex": "/-logs$/",
         "options": []
       },
       {
