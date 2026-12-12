@@ -9,6 +9,8 @@
 #   3. Grafana Cloud refuses what Alloy sends (wrong URL, user or token), or
 #      no metrics have gone out after ALLOY_CHECK_SECONDS (default 180).
 # Without the Grafana Cloud secrets it only does checks 1 and 2.
+# With ALLOY_REQUIRE_LOGS=1 (check_services.sh, after the fetcher has run a
+# while) it also fails when no log line has reached Grafana Cloud.
 #
 # The counters come from Alloy's own /metrics page on 127.0.0.1:12345.
 set -u
@@ -108,6 +110,9 @@ PY
   [ "$metrics" = "bad" ] && fail "Grafana Cloud refused the metrics. Check GRAFANA_CLOUD_PROMETHEUS_URL (it ends in /api/prom/push), GRAFANA_CLOUD_PROMETHEUS_USER and GRAFANA_CLOUD_API_TOKEN."
   [ "$logs" = "bad" ] && fail "Grafana Cloud refused the logs. Check GRAFANA_CLOUD_LOKI_URL (it ends in /loki/api/v1/push), GRAFANA_CLOUD_LOKI_USER and GRAFANA_CLOUD_API_TOKEN."
   if [ "$metrics" = "ok" ]; then
+    if [ "$logs" = "none" ] && [ "${ALLOY_REQUIRE_LOGS:-0}" = "1" ]; then
+      fail "no log line has reached Grafana Cloud, though the fetcher has been running. Check that Alloy can read the data-fetcher's log through /var/run/docker.sock."
+    fi
     [ "$logs" = "none" ] && echo "::notice::Alloy: metrics reach Grafana Cloud; no log line has been sent yet (the fetcher may not have logged since Alloy started)."
     echo "Alloy is running and sending to Grafana Cloud."
     exit 0
