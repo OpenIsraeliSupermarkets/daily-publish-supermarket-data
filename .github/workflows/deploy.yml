@@ -171,10 +171,8 @@ jobs:
 
       # Step 5: Alloy, the metrics and logs collector (#235). It sends to
       # Grafana Cloud (#213), labelled env=production and host=<runner name>.
-      # Its host mounts may not work on the staging Mac, so there it does not
-      # fail the deploy.
-      - name: Start Alloy
-        continue-on-error: ${{ needs.target.outputs.staging == 'true' }}
+      # The deploy fails if Alloy does not run or Grafana Cloud refuses it.
+      - name: Start Alloy and check it sends
         env:
           GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
           GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
@@ -188,6 +186,9 @@ jobs:
             echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
           fi
           docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+          # Fail the deploy unless Alloy keeps running and Grafana Cloud
+          # accepts what it sends.
+          ./scripts/check_alloy.sh
 
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
@@ -336,11 +337,10 @@ jobs:
 
       # Step 6 (staging only): Alloy, which the api job starts on production
       # (#235). It sends to Grafana Cloud (#213), labelled env=staging and
-      # host=<runner name>. Its host mounts may not work on the staging
-      # machine, so it does not fail the deploy.
-      - name: Start Alloy
+      # host=<runner name>. The deploy fails if Alloy does not run or
+      # Grafana Cloud refuses it.
+      - name: Start Alloy and check it sends
         if: needs.target.outputs.staging == 'true' && needs.target.outputs.action == 'deploy'
-        continue-on-error: true
         env:
           GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
           GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
@@ -354,3 +354,6 @@ jobs:
             echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
           fi
           docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+          # Fail the deploy unless Alloy keeps running and Grafana Cloud
+          # accepts what it sends.
+          ./scripts/check_alloy.sh

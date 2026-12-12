@@ -103,17 +103,11 @@ jobs:
           sleep 20
           docker logs alloy
 
-      # Step 3: ask Alloy for its components; fail if any is not healthy.
-      - name: Check every Alloy component is healthy
-        run: |
-          curl -sf http://127.0.0.1:12345/api/v0/web/components > components.json
-          python3 - <<'PY'
-          import json
-          components = json.load(open("components.json"))
-          bad = [c.get("localID") for c in components if c.get("health", {}).get("state") != "healthy"]
-          print(f"{len(components)} components, unhealthy: {bad}")
-          raise SystemExit(1 if bad else 0)
-          PY
+      # Step 3: the same check deploy.yml runs: the container keeps running
+      # and every component is healthy. Without the Grafana Cloud settings in
+      # its environment it skips the delivery check.
+      - name: Check Alloy runs and every component is healthy
+        run: ./scripts/check_alloy.sh
 
       - name: Tear down containers
         if: always()
