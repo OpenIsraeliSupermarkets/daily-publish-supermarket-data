@@ -17,6 +17,8 @@ name: Deploy
 #   action=deploy  1. api: restart the API on the release
 #                  2. fetcher: stop the running fetcher, start the release in
 #                     persist mode (#214), check it is healthy, roll back if not
+#                  3. settle: wait 5 minutes, then check every container is
+#                     still up and healthy and Alloy still sends (no roll back)
 #   action=stop    stop the fetcher and leave it stopped (e.g. for maintenance);
 #                  the API is not touched
 #   action=clean   stop the fetcher, delete the dumps and all source data once,
@@ -171,10 +173,8 @@ jobs:
 
       # Step 5: Alloy, the metrics and logs collector (#235). It sends to
       # Grafana Cloud (#213), labelled env=production and host=<runner name>.
-      # Its host mounts may not work on the staging Mac, so there it does not
-      # fail the deploy.
-      - name: Start Alloy
-        continue-on-error: ${{ needs.target.outputs.staging == 'true' }}
+      # The deploy fails if Alloy does not run or Grafana Cloud refuses it.
+      - name: Start Alloy and check it sends
         env:
           GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
           GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
@@ -188,6 +188,9 @@ jobs:
             echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
           fi
           docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+          # Fail the deploy unless Alloy keeps running and Grafana Cloud
+          # accepts what it sends.
+          ./scripts/check_alloy.sh
 
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
@@ -336,11 +339,10 @@ jobs:
 
       # Step 6 (staging only): Alloy, which the api job starts on production
       # (#235). It sends to Grafana Cloud (#213), labelled env=staging and
-      # host=<runner name>. Its host mounts may not work on the staging
-      # machine, so it does not fail the deploy.
-      - name: Start Alloy
+      # host=<runner name>. The deploy fails if Alloy does not run or
+      # Grafana Cloud refuses it.
+      - name: Start Alloy and check it sends
         if: needs.target.outputs.staging == 'true' && needs.target.outputs.action == 'deploy'
-        continue-on-error: true
         env:
           GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
           GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
@@ -354,3 +356,37 @@ jobs:
             echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
           fi
           docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+          # Fail the deploy unless Alloy keeps running and Grafana Cloud
+          # accepts what it sends.
+          ./scripts/check_alloy.sh
+
+  # ---- 3. Everything still up after 5 minutes ---------------------------
+  # The fetcher job only waits for the first healthy report, which comes
+  # within seconds. This job waits SETTLE_SECONDS (default 300) on the same
+  # machine, then checks that every container is still running, was not
+  # restarted, and is healthy, that the fetcher's health monitor sees
+  # progress, and that Alloy still delivers metrics and logs to Grafana Cloud.
+  # A failure here marks the deploy red; nothing is rolled back.
+  settle:
+    needs: [target, api, fetcher]
+    if: >-
+      always() && needs.target.outputs.skip != 'true' &&
+      needs.target.outputs.action == 'deploy' &&
+      needs.fetcher.result == 'success' &&
+      (needs.api.result == 'success' || needs.api.result == 'skipped')
+    runs-on:
+      - self-hosted
+      - ${{ needs.target.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait, then check every service
+        env:
+          STAGING: ${{ needs.target.outputs.staging }}
+          APP_DATA_PATH: ${{ runner.workspace }}/app_data
+          SETTLE_SECONDS: ${{ vars.DEPLOY_SETTLE_SECONDS || '300' }}
+          GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
+          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
+          GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
+        run: ./scripts/check_services.sh
