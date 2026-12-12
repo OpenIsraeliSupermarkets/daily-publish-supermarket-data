@@ -123,9 +123,11 @@ services:
           memory: ${DATA_FETCHER_MEMORY_LIMIT:-4G}
 
   # Grafana Alloy (#235): collects host and container metrics and the
-  # data-fetcher's log. It sends nothing yet (Grafana Cloud comes with #213);
-  # what it collects shows on its web page, http://127.0.0.1:12345 on the
-  # machine. Only with --profile monitoring; started by deploy.yml.
+  # data-fetcher's log, and sends them to Grafana Cloud (#213). The Grafana
+  # Cloud settings and the env/host labels come from the environment, which
+  # deploy.yml fills. What it collects also shows on its web page,
+  # http://127.0.0.1:12345 on the machine. Only with --profile monitoring;
+  # started by deploy.yml.
   alloy:
     image: grafana/alloy:v1.21.3
     container_name: alloy
@@ -147,6 +149,15 @@ services:
           memory: 192M
     environment:
       - GOMEMLIMIT=150MiB
+      - GRAFANA_CLOUD_PROMETHEUS_URL=${GRAFANA_CLOUD_PROMETHEUS_URL:-}
+      - GRAFANA_CLOUD_PROMETHEUS_USER=${GRAFANA_CLOUD_PROMETHEUS_USER:-}
+      - GRAFANA_CLOUD_LOKI_URL=${GRAFANA_CLOUD_LOKI_URL:-}
+      - GRAFANA_CLOUD_LOKI_USER=${GRAFANA_CLOUD_LOKI_USER:-}
+      - GRAFANA_CLOUD_API_TOKEN=${GRAFANA_CLOUD_API_TOKEN:-}
+      # Labels on everything sent, so this pipeline stays apart from others
+      # in the same Grafana Cloud stack: env (staging/production), host.
+      - ALLOY_ENV=${ALLOY_ENV:-}
+      - ALLOY_HOST=${ALLOY_HOST:-}
     volumes:
       - ./observability/config.alloy:/etc/alloy/config.alloy:ro
       # Host counters (node exporter)
