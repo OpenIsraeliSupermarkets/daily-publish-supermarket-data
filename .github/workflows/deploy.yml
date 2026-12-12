@@ -10,7 +10,8 @@ name: Deploy
 #               instead of queueing jobs for a runner that is gone). Images are
 #               built there from develop, the fetcher publishes to the test
 #               Kaggle dataset, and Discord is off. develop is tried here for
-#               a day or two before it goes to main.
+#               a day or two before it goes to main. Staging only checks the
+#               Kaggle publish: no API, no Mongo, no api_update (#261).
 #
 # What it does:
 #   action=deploy  1. api: restart the API on the release
@@ -98,9 +99,10 @@ jobs:
           fi
 
   # ---- 1. The API -------------------------------------------------------
+  # Production only: staging has no API (#261).
   api:
     needs: target
-    if: needs.target.outputs.skip != 'true' && needs.target.outputs.action == 'deploy'
+    if: needs.target.outputs.skip != 'true' && needs.target.outputs.action == 'deploy' && needs.target.outputs.staging != 'true'
     runs-on:
       - self-hosted
       - ${{ needs.target.outputs.runner }}
@@ -222,6 +224,9 @@ jobs:
           echo "DATA_FETCHER_STOP_GRACE=120s" >> $GITHUB_ENV
           # Docker rotates stdout; no ever-growing logging.log in the container.
           echo "LOG_FILE=" >> $GITHUB_ENV
+          # Staging feeds only the Kaggle publish: no short-term database, so
+          # the cycle skips api_update and needs no Mongo (#261).
+          echo "OUTPUT_DESTINATION=${{ needs.target.outputs.staging == 'true' && 'none' || 'mongo' }}" >> $GITHUB_ENV
 
       - name: Resolve the release
         run: |
@@ -276,9 +281,20 @@ jobs:
           OPERATION=clean_dump_files,clean_all_source_data DATA_FETCHER_RESTART=no \
             docker compose up --no-build --no-deps --force-recreate --exit-code-from data_processor data_processor
 
-      - name: Make sure Mongo is up
+      - name: Make sure the folders exist
         if: needs.target.outputs.action != 'stop'
+        run: mkdir -p "$APP_DATA_PATH" "$MONGO_DATA_PATH"
+
+      # Production only: staging has no Mongo (#261).
+      - name: Make sure Mongo is up
+        if: needs.target.outputs.action != 'stop' && needs.target.outputs.staging != 'true'
         run: docker compose up -d mongodb
+
+      # Staging only: remove the API and Mongo left from before #261. Mongo's
+      # data folder on disk is not touched.
+      - name: Remove the API and Mongo from staging
+        if: needs.target.outputs.staging == 'true'
+        run: docker compose rm --stop --force api mongodb
 
       # Step 4: start the release in persist mode.
       - name: Start the fetcher
@@ -304,3 +320,11 @@ jobs:
             IMAGE_TAG="$PREVIOUS_TAG" docker compose up -d --no-build --no-deps --force-recreate data_processor
           fi
           exit 1
+
+      # Step 6 (staging only): Alloy, which the api job starts on production
+      # (#235). Its host mounts may not work on the staging machine, so it
+      # does not fail the deploy.
+      - name: Start Alloy
+        if: needs.target.outputs.staging == 'true' && needs.target.outputs.action == 'deploy'
+        continue-on-error: true
+        run: docker compose --profile monitoring up -d --no-deps --force-recreate alloy

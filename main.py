@@ -30,6 +30,9 @@ def output_short_term_destination_from_env(output_destination):
         return MongoDbUploader()
     elif output_destination == "file":
         return DummyDocumentDbUploader("./document_db")
+    elif output_destination == "none":
+        # No short-term database (staging, #261): nothing to connect to
+        return None
     else:
         raise ValueError(f"Invalid output destination: {output_destination}")
 
@@ -64,21 +67,84 @@ def processing_settings_from_env():
     }
 
 
+# The steps that write to the short-term database (Mongo or Kafka)
+API_OPERATIONS = ("api_update", "reload_complete_api")
+
+
+def loop_operations_from_env():
+    """The steps of each persist-mode cycle.
+
+    With OUTPUT_DESTINATION=none there is no short-term database (staging,
+    #261), so the cycle skips api_update and only feeds the Kaggle publish.
+    """
+    if os.environ.get("OUTPUT_DESTINATION", "mongo") == "none":
+        return "scraping,converting,clean_dump_files"
+    return "scraping,converting,api_update,clean_dump_files"
+
+
+def check_operations_match_destination():
+    """Refuse a one-shot OPERATION that writes to a database that is not there.
+
+    OUTPUT_DESTINATION=none and an api step contradict each other; fail at
+    start instead of half-way through the run.
+    """
+    if os.environ.get("OUTPUT_DESTINATION", "mongo") != "none":
+        return
+    asked = [op.strip() for op in os.environ.get("OPERATION", "").split(",")]
+    refused = [op for op in asked if op in API_OPERATIONS]
+    if refused:
+        raise ValueError(
+            f"OPERATION {','.join(refused)} needs a short-term database, "
+            "but OUTPUT_DESTINATION=none"
+        )
+
+
+def is_persist_mode():
+    """True when the container runs forever (persist mode, #214).
+
+    A run is one-shot when it names its operations (OPERATION) or stops
+    after one pass (STOP_DAG_CONDITION=ONCE); anything else loops forever.
+    """
+    if os.environ.get("OPERATION", "") != "":
+        return False
+    return os.environ.get("STOP_DAG_CONDITION", "NEVER") in ("", "NEVER")
+
+
+def when_from_env():
+    """The fixed day a one-shot run scrapes and publishes (WHEN), or None.
+
+    WHEN and the stop rule go together: a fixed day only makes sense for a
+    run that stops. In persist mode the day comes from the clock on every
+    cycle, so a WHEN there would scrape the same day forever.
+    """
+    # Step 1: no WHEN, nothing to check: the day comes from the clock.
+    when_str = os.environ.get("WHEN", "")
+    if when_str == "":
+        return None
+
+    # Step 2: refuse WHEN in persist mode, before anything runs.
+    if is_persist_mode():
+        raise ValueError(
+            "WHEN is only allowed in a one-shot run (OPERATION set or "
+            "STOP_DAG_CONDITION=ONCE); persist mode takes the day from the clock"
+        )
+
+    # Step 3: parse it; a time with no zone is Israel time.
+    when = datetime.datetime.fromisoformat(when_str.replace("Z", "+00:00"))
+    if when.tzinfo is None:
+        when = pytz.timezone("Asia/Jerusalem").localize(when)
+    return when
+
+
 if __name__ == "__main__":
     exit_cleanly_on_sigterm()
     use_forkserver()
 
-    # Allow providing when from environment variable, otherwise use current time
-    when_str = os.environ.get("WHEN", None)
-    when = None
-    if when_str:
-        # Parse the datetime string from environment variable
-        when = datetime.datetime.fromisoformat(when_str.replace("Z", "+00:00"))
-        if when.tzinfo is None:
-            # If no timezone info, assume Jerusalem timezone
-            import pytz
+    # The day to scrape: WHEN in a one-shot run, the clock in persist mode
+    when = when_from_env()
 
-            when = pytz.timezone("Asia/Jerusalem").localize(when)
+    # No api step when there is no short-term database (#261)
+    check_operations_match_destination()
 
     processing_settings = processing_settings_from_env()
 
@@ -177,6 +243,7 @@ if __name__ == "__main__":
                 "EXEC_FINAL_OPERATIONS_CONDITION", "EOD"
             ),
             should_stop_dag=os.environ.get("STOP_DAG_CONDITION", "NEVER"),
-            operations="scraping,converting,api_update,clean_dump_files",
+            # Without a short-term database the cycle skips api_update (#261)
+            operations=loop_operations_from_env(),
             final_operations="publishing,clean_all_source_data",
         )

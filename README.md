@@ -114,7 +114,7 @@ docker run -d \
   -e KAGGLE_API_TOKEN="your_kaggle_api_token" \  # Kaggle API token from https://www.kaggle.com/settings (API section)
   -e KAGGLE_DATASET_REMOTE_NAME="username/dataset-name" \  # Target Kaggle dataset (format: username/dataset-name)
   -e APP_DATA_PATH="/app/app_data" \  # Directory for application data, logs, and heartbeat files
-  -e OUTPUT_DESTINATION="mongo" \  # Short-term storage destination (options: mongo, kafka, file)
+  -e OUTPUT_DESTINATION="mongo" \  # Short-term storage destination (options: mongo, kafka, file, none)
   -e NUM_OF_PROCESSES="5" \  # Number of parallel scraping/processing processes
   -e ENABLED_SCRAPERS="VICTORY,COFIX" \  # Comma-separated list of scrapers to enable from il_supermarket_scarper.ScraperFactory (empty = all)
   -e ENABLED_FILE_TYPES="PROMO_FILE,STORE_FILE,PRICE_FILE,PROMO_FULL_FILE,PRICE_FULL_FILE" \  # sublist of il_supermarket_scarper.FileTypesFilters
@@ -123,7 +123,7 @@ docker run -d \
   -e STOP="EOD" \  # When to execute final operations (options: EOD = End of Day, NEVER)
   -e REPEAT="FOREVER" \  # Whether to repeat the DAG (options: FOREVER, ONCE)
   -e OPERATION="" \  # Optional: Execute specific operations only (comma-separated: scraping,api_update,publishing,clean_dump_files,clean_all_source_data, if not spesificed execute scraping,api_update,clean_dump_files at Stop on publishing,clean_all_source_data. `scraping` scrapes, parses and pushes each row to the short-term database as soon as it is parsed; `api_update` pushes the status files and any file the scraping push did not finish
-  -e WHEN="" \  # Optional: Override timestamp for data processing (ISO format: 2024-01-01T00:00:00)
+  -e WHEN="" \  # Optional, one-shot runs only (OPERATION or STOP_DAG_CONDITION=ONCE): the day to process (ISO format: 2024-01-01T00:00:00)
   -e LOG_LEVEL="INFO" \  # Logging level (options: DEBUG, INFO, WARNING, ERROR)
   -e HEALTHCHECK_MAX_AGE_SECONDS="300" \  # Maximum seconds before healthcheck fails (default: 300)
   -v /path/to/app_data:/app/app_data \  # Mount volume for persistent data
@@ -225,7 +225,7 @@ Testing:
 - `NUM_OF_PROCESSES` - Parallel processes (default: 5); see [memory controls](#memory-controls)
 - `ENABLED_SCRAPERS` - Filter specific scrapers (comma-separated)
 - `ENABLED_FILE_TYPES` - Filter file types (comma-separated)
-- `OUTPUT_DESTINATION` - Storage target: mongo/kafka/file (default: mongo)
+- `OUTPUT_DESTINATION` - Storage target: mongo/kafka/file (default: mongo). `none` = no short-term database: the persist cycle skips `api_update` and needs no Mongo (staging, #261); an `OPERATION` with `api_update`/`reload_complete_api` is refused
 - `LOG_LEVEL` - Logging level (default: WARNING)
 - `LIMIT` - Limit number of files to process
 - `RE_DOWNLOAD_UNPARSED` - Before scraping, ask the scraper to re-download files it downloaded that the parser never parsed (default: false). A file that keeps failing to parse is re-downloaded on every run. Set in production with the repository variable of the same name.
