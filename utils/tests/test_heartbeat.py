@@ -169,3 +169,28 @@ def test_a_failed_operation_records_its_error_and_its_type(tmp_path):
     assert publishing["status"] == "failed"
     assert publishing["error"] == "refused"
     assert publishing["error_type"] == "ConnectionError"
+
+
+def test_a_failed_write_leaves_the_last_heartbeat_whole(tmp_path, monkeypatch):
+    """The heartbeat is replaced in one step, so the health monitor never reads
+    half a file while the DAG writes it."""
+    import json
+    import os
+
+    from utils import heartbeat as hb
+
+    path = os.path.join(tmp_path, "heartbeat.json")
+    manager = hb.HeartbeatManager(path)
+    manager.start_operation("scraping")
+    before = open(path, encoding="utf-8").read()
+
+    def broken_dump(data, f, **kwargs):
+        f.write('{"last_update": ')
+        raise OSError("disk full")
+
+    monkeypatch.setattr(hb.json, "dump", broken_dump)
+    manager.start_operation("converting")
+
+    assert open(path, encoding="utf-8").read() == before
+    monkeypatch.undo()
+    assert json.loads(before)["current_operation"] == "scraping"

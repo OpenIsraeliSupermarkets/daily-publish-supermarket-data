@@ -125,9 +125,14 @@ class HeartbeatManager:
         Args:
             data: Dictionary to write to heartbeat file
         """
+        # Atomically: the health monitor reads this file from another thread,
+        # and a half-written file read as "Error reading heartbeat file" made
+        # the first check unhealthy for a whole minute (system test, 2026-12-13).
+        tmp_path = self.heartbeat_path + ".tmp"
         try:
-            with open(self.heartbeat_path, "w", encoding="utf-8") as f:
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, self.heartbeat_path)
         except Exception as e:
             Logger.error(f"Error writing heartbeat file: {e}")
 
