@@ -5,7 +5,8 @@
 # Alloy's state and last log lines, when:
 #   1. the alloy container is not running (for example it exited or keeps
 #      restarting);
-#   2. Alloy's web endpoint does not answer, or a component is not healthy;
+#   2. Alloy's web endpoint does not answer within ALLOY_READY_SECONDS
+#      (default 300), or a component is not healthy;
 #   3. Grafana Cloud refuses what Alloy sends (wrong URL, user or token), or
 #      no metrics have gone out after ALLOY_CHECK_SECONDS (default 180).
 #   4. (2b below) the fetcher has written fetcher_health.prom into
@@ -19,6 +20,9 @@ set -u
 
 ADDR="http://127.0.0.1:12345"
 WAIT="${ALLOY_CHECK_SECONDS:-180}"
+# On a busy home-server Docker has taken about five minutes to start Alloy's
+# process after recreating the container, so give it that long to answer.
+READY_WAIT="${ALLOY_READY_SECONDS:-300}"
 
 show_state() {
   echo "--- alloy container"
@@ -44,11 +48,20 @@ done
 
 # 2. The web endpoint answers and every component is healthy.
 ready=no
-for i in $(seq 1 30); do
+ready_start=$(date +%s)
+next_note=30
+while :; do
   if curl -sf "$ADDR/-/ready" >/dev/null; then ready=yes; break; fi
+  waited=$(( $(date +%s) - ready_start ))
+  [ "$waited" -ge "$READY_WAIT" ] && break
+  if [ "$waited" -ge "$next_note" ]; then
+    echo "Alloy: waiting for $ADDR/-/ready (${waited}s of ${READY_WAIT}s)"
+    next_note=$(( next_note + 30 ))
+  fi
   sleep 2
 done
-[ "$ready" = "yes" ] || fail "its web endpoint $ADDR did not become ready"
+[ "$ready" = "yes" ] || fail "its web endpoint $ADDR did not become ready within ${READY_WAIT}s"
+echo "Alloy: ready after $(( $(date +%s) - ready_start ))s"
 
 curl -sf "$ADDR/api/v0/web/components" > /tmp/alloy_components.json \
   || fail "could not read its component list"
