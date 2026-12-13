@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Usage: ./local_test.sh [--incremental|--persist] [--no-cache]
-# Builds the images and runs the pipeline (steps 1-9), leaving mongodb and api
+# Builds the images and runs the pipeline (steps 1-9), leaving mongodb
 # running. Then run ./system_tests.sh to validate them; the full test is
 #   ./local_test.sh --incremental && ./system_tests.sh
 # Arguments:
@@ -238,7 +238,7 @@ docker compose down -v
 docker compose rm -f
 # The services have fixed container names, so a leftover from a run under a
 # different compose project name (or a cancelled run) would block this one.
-docker rm -f raw-data-mongodb raw-data-api data-fetcher >/dev/null 2>&1 || true
+docker rm -f raw-data-mongodb data-fetcher >/dev/null 2>&1 || true
 
 echo "Step 4: Cleaning app data directory"
 # Compose binds the app_data volume to $APP_DATA_PATH itself, so the container's
@@ -259,19 +259,10 @@ docker run --rm -v "$APP_DATA_PATH":/app_data alpine:3.20 \
     sh -c 'find /app_data -mindepth 1 -delete' || exit 1
 echo "Cleaned contents of $APP_DATA_PATH including hidden files"
 
-echo "Step 5: Cleaning MongoDB data directory"
-# Clean the mongo data folder
-if [ -d "$MONGO_DATA_PATH" ]; then
-    rm -rf "$MONGO_DATA_PATH/mongo_data"
-    echo "Cleaned contents of $MONGO_DATA_PATH"
-fi
-
-mkdir -p "$MONGO_DATA_PATH/mongo_data"
-
 echo "Step 6: Building Docker images from this checkout"
 # Build the same way publish_docker.yml does (scripts/build_docker.sh), under a
-# local tag that compose then uses. Always build: both services name published
-# images, and without a local build `docker compose up` pulls them, so the
+# local tag that compose then uses. Always build: the fetcher names a published
+# image, and without a local build `docker compose up` pulls them, so the
 # test would skip this code.
 export IMAGE_TAG=local
 BUILD_ARGS=(--tag "$IMAGE_TAG")
@@ -279,14 +270,13 @@ if [[ "$BUILD_NO_CACHE" =~ ^[Yy]$ ]]; then
     BUILD_ARGS+=(--no-cache)
 fi
 
-if ! ./scripts/build_docker.sh --target data_processing "${BUILD_ARGS[@]}" ||
-   ! ./scripts/build_docker.sh --image erlichsefi/raw-data-api --target serving "${BUILD_ARGS[@]}"; then
+if ! ./scripts/build_docker.sh --target data_processing "${BUILD_ARGS[@]}"; then
     echo -e "\033[31mDocker build failed. Exiting.\033[0m"
     exit 1
 fi
 
-echo "Step 7: Starting background services (MongoDB and API)"
-docker compose up -d mongodb api
+echo "Step 7: Starting MongoDB (from docker-compose.ci.yml; the test publishes to it)"
+docker compose up -d mongodb
 
 # The data processor pings MongoDB once at start-up and exits if it is not up,
 # so wait until it answers. On failure print its logs, which CI otherwise loses.
@@ -348,14 +338,13 @@ else
     
     docker compose up data_processor -d
     
-    echo "Step 8.2: Waiting until the API reports the loop published and cleaned up (#204)"
-    # system_tests/fetcher_published.py asks /service_health once, from inside
-    # the API container: done when publishing and clean_all_source_data both
-    # succeeded, failed when the fetcher is unhealthy. At most 3 minutes.
+    echo "Step 8.2: Waiting until the fetcher reports the loop published and cleaned up (#204)"
+    # system_tests/fetcher_published.py reads the fetcher's health report once,
+    # from inside its container: done when publishing and clean_all_source_data
+    # both succeeded, failed when the fetcher is unhealthy. At most 3 minutes.
     wait_until 180 "the loop's publishing and clean_all_source_data" \
-        docker exec raw-data-api python system_tests/fetcher_published.py || exit 1
+        docker exec data-fetcher python system_tests/fetcher_published.py || exit 1
 
-    check_container_health "raw-data-api" || exit 1
     check_container_health "data-fetcher" || exit 1
 
     echo "Step 8.3: Checking the quality indicators the loop just published"
@@ -404,12 +393,10 @@ fi
 echo "✓ clean_all_source_data verification passed: all folders and cache cleaned successfully"
 
 
-echo "Step 9: Checking health of API and data_processor containers"
-
-check_container_health "raw-data-api" || exit 1
+echo "Step 9: Checking health of the data_processor container"
 
 if [ "$TEST_MODE" == "loop" ]; then
     check_container_health "data-fetcher" || exit 1
 fi
 
-echo "Done. mongodb and api are still running; run ./system_tests.sh to validate them."
+echo "Done. mongodb is still running; run ./system_tests.sh to validate it and the test Kaggle dataset."

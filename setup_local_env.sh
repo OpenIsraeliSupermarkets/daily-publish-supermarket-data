@@ -108,12 +108,7 @@ print_success "Directories created (app_data, mongo_data)"
 # KAGGLE_DATASET_REMOTE_NAME=username/test-dataset
 # TEST_DB_NAME=test_dataset
 
-# # Supabase Configuration (use test values or your actual credentials)
-# SUPABASE_URL=https://dummy.supabase.co
-# SUPABASE_KEY=dummy_key
 
-# # API Configuration
-# API_TOKEN=test_token_12345
 
 # # Application Configuration
 # APP_DATA_PATH=./app_data
@@ -149,12 +144,7 @@ print_success "Directories created (app_data, mongo_data)"
 # KAGGLE_API_TOKEN=your_kaggle_api_token
 # KAGGLE_DATASET_REMOTE_NAME=your_username/test-dataset
 
-# # Supabase Configuration
-# SUPABASE_URL=https://your-project.supabase.co
-# SUPABASE_KEY=your_supabase_key_here
 
-# # API Configuration
-# API_TOKEN=test_token_12345
 
 # # Application Configuration
 # APP_DATA_PATH=./app_data
@@ -190,12 +180,7 @@ print_success "Directories created (app_data, mongo_data)"
 # KAGGLE_API_TOKEN=your_kaggle_api_token
 # KAGGLE_DATASET_REMOTE_NAME=your_username/your-dataset
 
-# # Supabase Configuration - REPLACE WITH YOUR ACTUAL CREDENTIALS
-# SUPABASE_URL=https://your-project.supabase.co
-# SUPABASE_KEY=your_supabase_key_here
 
-# # API Configuration
-# API_TOKEN=local_dev_token_12345
 
 # # Application Configuration
 # APP_DATA_PATH=./app_data
@@ -265,7 +250,6 @@ echo "     ${GREEN}source venv/bin/activate${NC}"
 echo ""
 echo "  2. Edit .env file with your actual credentials:"
 echo "     - KAGGLE_API_TOKEN"
-echo "     - SUPABASE_URL and SUPABASE_KEY"
 echo ""
 echo "  3. Run unit tests:"
 echo "     ${GREEN}python -m pytest${NC}"
@@ -273,14 +257,8 @@ echo ""
 echo "  4. Run specific tests:"
 echo "     ${GREEN}python -m pytest tests/test_complete_integration.py${NC}"
 echo ""
-echo "  5. Start the API server locally:"
-echo "     ${GREEN}python -m uvicorn api:app --reload --host 0.0.0.0 --port 8000${NC}"
-echo ""
-echo "  6. Run full integration test with Docker:"
+echo "  5. Run full integration test with Docker:"
 echo "     ${GREEN}./local_test.sh${NC}"
-echo ""
-echo "  7. Check API documentation:"
-echo "     ${GREEN}http://localhost:8000/docs${NC}"
 echo ""
 echo "Environment files created:"
 echo "  - .env            (local development)"

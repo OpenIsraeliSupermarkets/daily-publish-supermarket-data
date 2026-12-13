@@ -6,9 +6,9 @@
 # fails, and prints each container's state and last log lines, when after the
 # wait:
 #   1. a container is not running, was restarted or recreated during the
-#      wait, or was killed for memory: data-fetcher and alloy everywhere, and
-#      raw-data-api and raw-data-mongodb on production;
-#   2. data-fetcher or raw-data-api does not report healthy;
+#      wait, or was killed for memory: data-fetcher and alloy (production runs
+#      no API and no Mongo);
+#   2. data-fetcher does not report healthy;
 #   3. the fetcher's health monitor says it is not making progress;
 #   4. Alloy no longer delivers to Grafana Cloud, or no log line has reached
 #      it (check_alloy.sh with ALLOY_REQUIRE_LOGS=1).
@@ -17,13 +17,10 @@
 set -u
 
 SETTLE="${SETTLE_SECONDS:-300}"
-STAGING="${STAGING:-false}"
 APP_DATA_PATH="${APP_DATA_PATH:-}"
 
 containers="data-fetcher alloy"
-[ "$STAGING" = "true" ] || containers="$containers raw-data-api raw-data-mongodb"
 healthchecked="data-fetcher"
-[ "$STAGING" = "true" ] || healthchecked="$healthchecked raw-data-api"
 
 state_line() {
   docker inspect -f '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}}' "$1" 2>/dev/null || echo "missing"

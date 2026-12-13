@@ -19,7 +19,7 @@ from utils.logging_config import Logger
 
 HEALTH_STATUS_FILE = "health_status.json"
 # The monitor writes every 60 s; a status file older than this means it
-# stopped. Shared by healthcheck.py and the API's /service_health (#204).
+# stopped. Shared by healthcheck.py and the system test's fetcher_published.py (#204).
 HEALTH_STATUS_MAX_AGE_SECONDS = 300
 
 
@@ -436,7 +436,7 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
     @staticmethod
     def read_report(app_data_path: str, max_age_seconds: float) -> Dict:
         """The fetcher's health for readers outside the process (#204):
-        `healthcheck.py` through `read_status`, and the API's /service_health.
+        `healthcheck.py` through `read_status`, and system_tests/fetcher_published.py.
 
         Returns the monitor's last verdict (`healthy`, `message`, `checked_at`)
         and what each operation did (`current_operation`, `operations`, from

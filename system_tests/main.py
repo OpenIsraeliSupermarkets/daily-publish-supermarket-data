@@ -8,7 +8,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from utils.logging_config import Logger
 from utils.datetime_utils import now
 from data_processing_validation import validate_data_processing
-from data_serving_validation import main as full_data_scan
 from static_validation import validate_data_storage
 from il_supermarket_scarper import ScraperFactory
 
@@ -16,7 +15,7 @@ from il_supermarket_scarper import ScraperFactory
 async def run_validations():
 
     # Run data processing validation
-    # Run both validations concurrently
+    # Run the validations concurrently
     tasks = []
 
     Logger.info("Starting data processing validation...")
@@ -24,17 +23,6 @@ async def run_validations():
     tasks.append(
         asyncio.create_task(
             asyncio.to_thread(validate_data_processing, uri=os.getenv("MONGODB_URI"))
-        )
-    )
-
-    # Data serving validation task
-    tasks.append(
-        asyncio.create_task(
-            full_data_scan(
-                os.getenv("API_TOKEN"),
-                os.getenv("API_HOST"),
-                int(os.getenv("RATE_LIMIT", "3")),
-            )
         )
     )
 
@@ -60,7 +48,7 @@ async def run_validations():
         )
     )
 
-    # Wait for both tasks to complete
+    # Wait for every task to complete
     await asyncio.gather(*tasks)
 
 

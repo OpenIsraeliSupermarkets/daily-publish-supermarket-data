@@ -5,13 +5,6 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Data Validation",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "data_validation/data_serving_validation.py",
-            "console": "integratedTerminal",
-        },
-        {
             "name": "Data Processing Validation",
             "type": "debugpy",
             "request": "launch",
@@ -68,7 +61,6 @@
             "justMyCode": false,
             "envFile": "${workspaceFolder}/.env.test",
             "env": {
-                "API_HOST": "http://localhost:8080/",
                 "ENABLED_SCRAPERS": "COFIX",
                 "LIMIT": "10",
                 "NUM_OF_OCCASIONS": "1",
@@ -88,36 +80,6 @@
             "console": "integratedTerminal",
             "justMyCode": false,
             "envFile": "${workspaceFolder}/.env.stage",
-        },
-        {
-            "name": "FastAPI Test",
-            "type": "debugpy",
-            "request": "launch",
-            "module": "uvicorn",
-            "args": [
-                "api:app",
-                "--reload",
-                "--port",
-                "8000"
-            ],
-            "console": "integratedTerminal",
-            "justMyCode": false,
-            "envFile": "${workspaceFolder}/.env.test"
-        },
-        {
-            "name": "FastAPI prod",
-            "type": "debugpy",
-            "request": "launch",
-            "module": "uvicorn",
-            "args": [
-                "api:app",
-                "--reload",
-                "--port",
-                "8000"
-            ],
-            "console": "integratedTerminal",
-            "justMyCode": false,
-            "envFile": "${workspaceFolder}/.env.test"
         },
         {
             "name": "Copy Dump From Stage To Prod",

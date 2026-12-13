@@ -1,32 +1,35 @@
 name: Deploy
 
-# Deploys the API and the data-fetcher to production: the self-hosted runner
-# labelled `production`. There is no staging any more (Sefi, 2026-12-13):
-# develop no longer deploys on push, and every run is production.
+# Deploys the data-fetcher to production: the self-hosted runner labelled
+# `production`. There is no staging any more (Sefi, 2026-12-13): develop no
+# longer deploys on push, and every run is production.
 #
-# All three jobs (api, fetcher, settle) ask for the `production` label. GitHub
-# gives each job to any one idle runner with that label, so with two machines
-# labelled `production` one deploy can put the API on one machine and the
-# fetcher on the other, and settle checks whichever it lands on.
+# This repo only publishes (Sefi, 2026-12-13): the fetcher scrapes, converts
+# and publishes to the production Kaggle dataset. Production runs no API and no
+# Mongo; OUTPUT_DESTINATION=none, the same settings the WSL machine ran. The
+# code can still publish to Mongo or Kafka when OUTPUT_DESTINATION says so.
+#
+# Both jobs (fetcher, settle) ask for the `production` label. GitHub gives each
+# job to any one idle runner with that label, so keep the label on one machine
+# only, or settle may check a different machine than the fetcher went to.
 # Called by release.yml with the new tag on every merge to main, or run by hand
 # (default tag: VERSION on main).
 #
 # What it does:
-#   action=deploy  1. api: restart the API on the release, start Alloy
-#                  2. fetcher: stop the running fetcher, start the release in
-#                     persist mode (#214), check it is healthy, roll back if not
-#                  3. settle: wait 5 minutes, then check every container is
+#   action=deploy  1. fetcher: stop the running fetcher, remove the old API and
+#                     Mongo containers if any are left, start the release in
+#                     persist mode (#214), check it is healthy, roll back if
+#                     not, start Alloy and check it sends
+#                  2. settle: wait 5 minutes, then check every container is
 #                     still up and healthy and Alloy still sends (no roll back)
-#   action=stop    stop the fetcher and leave it stopped (e.g. for maintenance);
-#                  the API is not touched
+#   action=stop    stop the fetcher and leave it stopped (e.g. for maintenance)
 #   action=clean   stop the fetcher, delete the dumps and all source data once,
-#                  start it again (called by manual_clean.yml); the API is not
-#                  touched
+#                  start it again (called by manual_clean.yml)
 #
-# In persist mode the fetcher scrapes, converts and updates the API every 30
-# minutes, and publishes to Kaggle once a day after midnight. A stop is safe at
-# any moment: the fetcher exits at once, and the next start resumes the step
-# it was in from that step's own progress (#211).
+# In persist mode the fetcher scrapes and converts every 30 minutes, and
+# publishes to Kaggle once a day after midnight. A stop is safe at any moment:
+# the fetcher exits at once, and the next start resumes the step it was in
+# from that step's own progress (#211).
 on:
   workflow_dispatch:
     inputs:
@@ -69,90 +72,7 @@ jobs:
           echo "tag=${{ inputs.tag }}" >> $GITHUB_OUTPUT
           echo "action=${{ inputs.action || 'deploy' }}" >> $GITHUB_OUTPUT
 
-  # ---- 1. The API -------------------------------------------------------
-  api:
-    needs: target
-    if: needs.target.outputs.action == 'deploy'
-    runs-on:
-      - self-hosted
-      - production
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: docker/login-action@f054a8b539a109f9f41c372932f1ae047eff08c9
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-
-      # Step 1: the API's settings.
-      - name: Settings
-        run: |
-          echo "APP_DATA_PATH=${{ runner.workspace }}/app_data" >> $GITHUB_ENV
-          echo "MONGO_DATA_PATH=${{ runner.workspace }}/mongo_data" >> $GITHUB_ENV
-          echo "MONGO_URL=${{ secrets.MONGO_URL }}" >> $GITHUB_ENV
-          echo "MONGO_PORT=${{ secrets.MONGO_PORT }}" >> $GITHUB_ENV
-          echo "MONGODB_URI=${{ secrets.MONGODB_URI }}" >> $GITHUB_ENV
-          echo "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" >> $GITHUB_ENV
-          echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> $GITHUB_ENV
-          echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
-          echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
-          echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
-          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
-          echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
-          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
-
-      - name: Resolve the release
-        run: |
-          tag="${{ needs.target.outputs.tag }}"
-          [ -n "$tag" ] || tag="v$(tr -d '[:space:]' < VERSION)"
-          echo "Using release $tag"
-          echo "IMAGE_TAG=$tag" >> $GITHUB_ENV
-
-      # Step 2: pull the release's image first, so the API is never stopped
-      # for a missing one.
-      - name: Get the API image
-        run: docker compose pull api
-
-      # Step 3: stop only the API. `down --remove-orphans` would also stop the
-      # persistent data-fetcher and Mongo (#214).
-      - name: Stop the old API
-        run: docker compose rm --stop --force api
-
-      # Step 4: start it again, with its folders and Mongo in place.
-      - name: Make sure the folders exist
-        run: mkdir -p "$APP_DATA_PATH" "$MONGO_DATA_PATH"
-
-      - name: Make sure Docker and Mongo are up
-        run: |
-          systemctl start docker || true
-          docker compose up -d mongodb
-
-      - name: Start the API
-        run: docker compose up -d --no-build api
-
-      # Step 5: Alloy, the metrics and logs collector (#235). It sends to
-      # Grafana Cloud (#213), labelled env=production and host=<runner name>.
-      # The deploy fails if Alloy does not run or Grafana Cloud refuses it.
-      - name: Start Alloy and check it sends
-        env:
-          GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
-          GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
-          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
-          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
-          GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
-          ALLOY_ENV: production
-          ALLOY_HOST: ${{ runner.name }}
-        run: |
-          if [ -z "$GRAFANA_CLOUD_PROMETHEUS_URL" ] || [ -z "$GRAFANA_CLOUD_LOKI_URL" ] || [ -z "$GRAFANA_CLOUD_API_TOKEN" ]; then
-            echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
-          fi
-          docker compose --profile monitoring up -d --no-deps --force-recreate alloy
-          # Fail the deploy unless Alloy keeps running and Grafana Cloud
-          # accepts what it sends.
-          ./scripts/check_alloy.sh
-
-  # ---- 2. The data-fetcher ----------------------------------------------
+  # ---- 1. The data-fetcher ----------------------------------------------
   fetcher:
     needs: target
     runs-on:
@@ -171,13 +91,7 @@ jobs:
           echo "ENABLED_FILE_TYPES=${{ secrets.ENABLED_FILE_TYPES }}" >> $GITHUB_ENV
           echo "LIMIT=${{ secrets.LIMIT }}" >> $GITHUB_ENV
           echo "APP_DATA_PATH=${{ runner.workspace }}/app_data" >> $GITHUB_ENV
-          echo "MONGO_DATA_PATH=${{ runner.workspace }}/mongo_data" >> $GITHUB_ENV
-          echo "MONGO_URL=${{ secrets.MONGO_URL }}" >> $GITHUB_ENV
-          echo "MONGO_PORT=${{ secrets.MONGO_PORT }}" >> $GITHUB_ENV
-          echo "MONGODB_URI=${{ secrets.MONGODB_URI }}" >> $GITHUB_ENV
           echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
-          echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
-          echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
           echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
           echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
           echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
@@ -197,7 +111,8 @@ jobs:
           echo "DATA_FETCHER_STOP_GRACE=120s" >> $GITHUB_ENV
           # Docker rotates stdout; no ever-growing logging.log in the container.
           echo "LOG_FILE=" >> $GITHUB_ENV
-          echo "OUTPUT_DESTINATION=mongo" >> $GITHUB_ENV
+          # Publish to Kaggle only: no short-term database, no api_update (#261).
+          echo "OUTPUT_DESTINATION=none" >> $GITHUB_ENV
 
       - name: Resolve the release
         run: |
@@ -250,11 +165,20 @@ jobs:
 
       - name: Make sure the folders exist
         if: needs.target.outputs.action != 'stop'
-        run: mkdir -p "$APP_DATA_PATH" "$MONGO_DATA_PATH"
+        run: mkdir -p "$APP_DATA_PATH"
 
-      - name: Make sure Mongo is up
+      # Step 3c: production no longer runs the API or Mongo. Remove their old
+      # containers if they are still there. Mongo's data folder on the machine
+      # is not touched.
+      - name: Remove the old API and Mongo containers
         if: needs.target.outputs.action != 'stop'
-        run: docker compose up -d mongodb
+        run: |
+          for c in raw-data-api raw-data-mongodb; do
+            if docker inspect "$c" >/dev/null 2>&1; then
+              echo "Removing $c"
+              docker rm -f "$c"
+            fi
+          done
 
       # Step 4: start the release in persist mode.
       - name: Start the fetcher
@@ -281,7 +205,29 @@ jobs:
           fi
           exit 1
 
-  # ---- 3. Everything still up after 5 minutes ---------------------------
+      # Step 6: Alloy, the metrics and logs collector (#235). It sends to
+      # Grafana Cloud (#213), labelled env=production and host=<runner name>.
+      # The deploy fails if Alloy does not run or Grafana Cloud refuses it.
+      - name: Start Alloy and check it sends
+        if: needs.target.outputs.action == 'deploy'
+        env:
+          GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
+          GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
+          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
+          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
+          GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
+          ALLOY_ENV: production
+          ALLOY_HOST: ${{ runner.name }}
+        run: |
+          if [ -z "$GRAFANA_CLOUD_PROMETHEUS_URL" ] || [ -z "$GRAFANA_CLOUD_LOKI_URL" ] || [ -z "$GRAFANA_CLOUD_API_TOKEN" ]; then
+            echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
+          fi
+          docker compose --profile monitoring up -d --no-deps --force-recreate alloy
+          # Fail the deploy unless Alloy keeps running and Grafana Cloud
+          # accepts what it sends.
+          ./scripts/check_alloy.sh
+
+  # ---- 2. Everything still up after 5 minutes ---------------------------
   # The fetcher job only waits for the first healthy report, which comes
   # within seconds. This job waits SETTLE_SECONDS (default 300) on the same
   # machine, then checks that every container is still running, was not
@@ -289,12 +235,8 @@ jobs:
   # progress, and that Alloy still delivers metrics and logs to Grafana Cloud.
   # A failure here marks the deploy red; nothing is rolled back.
   settle:
-    needs: [target, api, fetcher]
-    if: >-
-      always() &&
-      needs.target.outputs.action == 'deploy' &&
-      needs.fetcher.result == 'success' &&
-      (needs.api.result == 'success' || needs.api.result == 'skipped')
+    needs: [target, fetcher]
+    if: needs.target.outputs.action == 'deploy'
     runs-on:
       - self-hosted
       - production

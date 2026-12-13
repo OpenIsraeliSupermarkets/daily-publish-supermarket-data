@@ -28,7 +28,6 @@ from managers.quality_indicators import (
     SCRAPER_QUALITY_FILENAME,
 )
 from managers.cache_manager import CacheManager
-from access.access_layer import AccessLayer
 
 
 def _list_kaggle_files_after_upload(long_term_db_target, timeout_seconds=120, poll_seconds=5):
@@ -490,55 +489,3 @@ def validate_short_term_structure(
             len(parser_by_task) == expected_tasks
         ), f"Expected {expected_tasks} parser tasks, found {len(parser_by_task)}"
 
-
-# def validate_longterm_and_short_sync(
-#     enabled_scrapers,
-#     short_term_database_connector,
-#     long_term_database_connector,
-#     num_of_expected_files=None,
-# ):
-#     """
-#     Validate that the API and the long-term database are in sync.
-
-#     Args:
-#         enabled_scrapers: List of enabled scrapers
-#         short_term_database_connector: Connector to the short-term database
-#         long_term_database_connector: Connector to the long-term database
-#         num_of_expected_files: Expected number of files
-#     """
-#     #
-#     access_layer = AccessLayer(
-#         short_term_database_connector=short_term_database_connector,
-#         long_term_database_connector=long_term_database_connector,
-#     )
-#     assert (
-#         access_layer.is_short_term_updated()
-#     ), f"Short-term database should be updated in the last hour"
-#     #
-#     for chain in enabled_scrapers:
-#         files = access_layer.list_files(chain=chain)
-#         assert (
-#             num_of_expected_files is None
-#             or len(files.processed_files) == num_of_expected_files
-#         ), f"Expected {num_of_expected_files} processed files for chain {chain}, found {len(files.processed_files)}"
-
-#         entries_in_short_term_db = 0
-#         for file in files.processed_files:
-#             content = access_layer.get_file_content(chain=chain, file=file.file_name)
-#             entries_in_short_term_db += len(content.rows)
-
-#         entries_in_long_term_db = 0
-#         csv_file = long_term_database_connector.list_files(
-#             chain=chain.lower(), extension="csv"
-#         )
-#         assert (
-#             len(csv_file) > 0
-#         ), f"No CSV files found for chain {chain.lower()} in long-term database"
-
-#         for file in csv_file:
-#             df = long_term_database_connector.get_file_content(file)
-#             entries_in_long_term_db += df.shape[0]
-
-#         assert (
-#             entries_in_short_term_db == entries_in_long_term_db
-#         ), f"Number of entries in short-term DB ({entries_in_short_term_db}) does not match long-term DB ({entries_in_long_term_db}) for chain {chain}"
