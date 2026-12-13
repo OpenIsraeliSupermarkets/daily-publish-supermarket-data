@@ -150,11 +150,11 @@ def test_current_job_keeps_the_running_and_started_lines():
         assert found and found.group("task") == "parser", line
 
 
-def test_the_header_shows_running_now_parses_and_uptime_from_the_fetcher():
+def test_the_header_shows_running_now_publishes_and_uptime_from_the_fetcher():
     dashboard = apply_grafana.dashboard_body()["dashboard"]
     header = {p["title"]: p for p in dashboard["panels"] if p["gridPos"]["y"] == 1}
-    assert {"Running now", "Parses OK", "Scrapes OK", "Publishes OK"} <= set(header)
-    assert "'converting'" in header["Parses OK"]["targets"][0]["expr"]
+    assert {"Running now", "Publishes OK", "Publish failures"} <= set(header)
+    assert not {"Scrapes OK", "Parses OK"} & set(header)
     assert "fetcher_running_operation_started" in header["Running now"]["targets"][0]["expr"]
     uptime = header["Fetcher up for"]["targets"][0]["expr"]
     assert "fetcher_process_started_timestamp_seconds" in uptime
