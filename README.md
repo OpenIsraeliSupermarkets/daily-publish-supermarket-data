@@ -16,6 +16,20 @@ The code is used from:
 
 ---
 
+## Live status
+
+These charts come from the Grafana dashboard and are refreshed every hour by the [README pictures workflow](.github/workflows/dashboard_images.yml). They show the last 24 hours, in Israel time. Click a chart to open the dashboard (needs a Grafana sign-in).
+
+**Current job**: each bar is one finished task, placed at its start time, with its height in seconds.
+
+[![Current job](https://raw.githubusercontent.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/dashboard-images/current-job.png)](https://osi.grafana.net/d/daily-publish-fetcher)
+
+[![Healthy](https://raw.githubusercontent.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/dashboard-images/healthy.png)](https://osi.grafana.net/d/daily-publish-fetcher) [![Hours since each operation last ended well](https://raw.githubusercontent.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/dashboard-images/last-success.png)](https://osi.grafana.net/d/daily-publish-fetcher)
+
+[![Failed operations](https://raw.githubusercontent.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/dashboard-images/failed.png)](https://osi.grafana.net/d/daily-publish-fetcher)
+
+---
+
 ## Docker Build Targets
 
 The Dockerfile provides three different build targets for different use cases:

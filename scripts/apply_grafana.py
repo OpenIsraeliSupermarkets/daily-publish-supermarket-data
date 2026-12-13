@@ -179,56 +179,184 @@ def apply_rules():
 # ---------------------------------------------------------------------------
 
 
-def dashboard_body(datasource):
-    """Our alerts' state across the top, then one 24-hour graph per panel."""
+DASHBOARD_BASE = Path(m.__file__).with_name("dashboard.json")
+# "Current job" goes under the base's top row of numbers, which ends here.
+INSERT_AT_Y = 5
+OUR_FIRST_ID = 100
+PROM = {"type": "prometheus", "uid": "${ds_prom}"}
+LOKI = {"type": "loki", "uid": "${ds_loki}"}
+
+
+def current_job_panel(panel_id, y):
+    """Each run of an operation: a bar at its start time, as tall as it took,
+    colored by task. The log lines are turned into one series per task."""
+    return {
+        "id": panel_id,
+        "type": "timeseries",
+        "title": "Current job",
+        "description": (
+            "Each bar is one run of an operation: it starts at the run's start "
+            "time, its height is how long it took, and its color is the task "
+            "(scrape, parser, publish, clean, mongo)."
+        ),
+        "datasource": LOKI,
+        "gridPos": {"x": 0, "y": y, "w": 24, "h": 9},
+        "targets": [
+            {
+                "refId": "A",
+                "datasource": LOKI,
+                "queryType": "range",
+                "maxLines": 5000,
+                "expr": m.CURRENT_JOB_QUERY,
+            }
+        ],
+        "transformations": [
+            {
+                "id": "extractFields",
+                "options": {"source": "labels", "format": "auto", "replace": False},
+            },
+            {
+                "id": "filterFieldsByName",
+                "options": {
+                    "include": {"names": ["started_at", "duration_seconds", "task"]}
+                },
+            },
+            {
+                "id": "convertFieldType",
+                "options": {
+                    "fields": {},
+                    "conversions": [
+                        {"targetField": "started_at", "destinationType": "time"},
+                        {"targetField": "duration_seconds", "destinationType": "number"},
+                    ],
+                },
+            },
+            {
+                "id": "partitionByValues",
+                "options": {
+                    "fields": ["task"],
+                    "keepFields": False,
+                    "naming": {"asLabels": True},
+                },
+            },
+        ],
+        "fieldConfig": {
+            "defaults": {
+                "unit": "s",
+                "min": 0,
+                "displayName": "${__field.labels.task}",
+                "color": {"mode": "palette-classic-by-name"},
+                "custom": {
+                    "drawStyle": "bars",
+                    # The bar starts at the run's start time.
+                    "barAlignment": 1,
+                    "fillOpacity": 80,
+                    "lineWidth": 1,
+                    "showPoints": "always",
+                    "pointSize": 6,
+                    "spanNulls": False,
+                    "stacking": {"group": "A", "mode": "none"},
+                },
+            },
+            "overrides": [
+                {
+                    "matcher": {"id": "byName", "options": task},
+                    "properties": [
+                        {"id": "color", "value": {"mode": "fixed", "fixedColor": color}}
+                    ],
+                }
+                for task, color in m.TASK_COLORS.items()
+            ],
+        },
+        "options": {
+            "legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
+            "tooltip": {"mode": "multi", "sort": "desc"},
+        },
+    }
+
+
+def health_panels(first_id, y):
+    """A row, our alerts' state, then one graph per DASHBOARD_PANELS entry."""
     panels = [
         {
-            "id": 1,
+            "id": first_id,
+            "type": "row",
+            "title": "Fetcher health and alerts",
+            "collapsed": False,
+            "panels": [],
+            "gridPos": {"x": 0, "y": y, "w": 24, "h": 1},
+        },
+        {
+            "id": first_id + 1,
             "type": "alertlist",
             "title": "Alerts",
-            "gridPos": {"x": 0, "y": 0, "w": 24, "h": 6},
+            "gridPos": {"x": 0, "y": y + 1, "w": 24, "h": 6},
             "options": {
                 "viewMode": "list",
                 "stateFilter": {"firing": True, "pending": True, "normal": True},
                 "folder": {"uid": m.FOLDER_UID},
                 "maxItems": 10,
             },
-        }
+        },
     ]
+    top = y + 7
     for index, panel in enumerate(m.DASHBOARD_PANELS):
-        source = {"type": "prometheus", "uid": datasource}
         panels.append(
             {
-                "id": index + 2,
+                "id": first_id + 2 + index,
                 "type": "timeseries",
                 "title": panel["title"],
-                "datasource": source,
-                "gridPos": {
-                    "x": 12 * (index % 2),
-                    "y": 6 + 8 * (index // 2),
-                    "w": 12,
-                    "h": 8,
-                },
+                "datasource": PROM,
+                "gridPos": {"x": 12 * (index % 2), "y": top + 8 * (index // 2), "w": 12, "h": 8},
                 "fieldConfig": {"defaults": {"unit": panel["unit"]}, "overrides": []},
                 "targets": [
                     {
                         "refId": "A",
                         "expr": panel["query"],
                         "legendFormat": panel.get("legend", ""),
-                        "datasource": source,
+                        "datasource": PROM,
                     }
                 ],
             }
         )
+    return panels
+
+
+def bottom(panels):
+    """The first free grid row under these panels."""
+    return max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
+
+
+def make_room(panels, at_y, height):
+    """Move every panel at or below grid row at_y down by height."""
+    for panel in panels:
+        if panel["gridPos"]["y"] >= at_y:
+            panel["gridPos"]["y"] += height
+
+
+def dashboard_body():
+    """dashboard.json, with "Current job" under its top row of numbers and the
+    fetcher's health panels just above its Machine row."""
+    dashboard = json.loads(DASHBOARD_BASE.read_text(encoding="utf-8"))
+    panels = dashboard["panels"]
+
+    # 1. "Current job", under the top row of numbers.
+    current_job = current_job_panel(OUR_FIRST_ID, INSERT_AT_Y)
+    make_room(panels, INSERT_AT_Y, current_job["gridPos"]["h"])
+    panels.append(current_job)
+
+    # 2. The health row and graphs, above the Machine row (or at the end).
+    machine = [p for p in panels if p.get("type") == "row" and p["title"] == "Machine"]
+    at_y = machine[0]["gridPos"]["y"] if machine else bottom(panels)
+    health = health_panels(OUR_FIRST_ID + 1, at_y)
+    make_room(panels, at_y, bottom(health) - at_y)
+    panels.extend(health)
+
+    dashboard["panels"] = sorted(panels, key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
+    dashboard["uid"] = m.DASHBOARD_UID
+    dashboard["title"] = m.DASHBOARD_TITLE
     return {
-        "dashboard": {
-            "uid": m.DASHBOARD_UID,
-            "title": m.DASHBOARD_TITLE,
-            "time": {"from": "now-24h", "to": "now"},
-            "refresh": "1m",
-            "schemaVersion": 39,
-            "panels": panels,
-        },
+        "dashboard": dashboard,
         "folderUid": m.FOLDER_UID,
         "overwrite": True,
         "message": "apply_grafana.py",
@@ -237,7 +365,7 @@ def dashboard_body(datasource):
 
 def apply_dashboard():
     """Create or replace our dashboard."""
-    grafana("POST", "/api/dashboards/db", dashboard_body(datasource_uid()))
+    grafana("POST", "/api/dashboards/db", dashboard_body())
     print(f"dashboard: {m.DASHBOARD_TITLE}")
 
 

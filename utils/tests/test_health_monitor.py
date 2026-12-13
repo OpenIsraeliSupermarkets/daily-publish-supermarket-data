@@ -340,3 +340,27 @@ def test_without_a_heartbeat_the_metrics_still_have_the_verdict(tmp_path):
     text = _metrics(tmp_path)
     assert "fetcher_healthy 0\n" in text
     assert "fetcher_operation_failed" not in text
+
+
+def test_completed_operation_logs_task_start_and_duration(tmp_path, monkeypatch):
+    """The completed-operation log line carries task, started_at and
+    duration_seconds, for the dashboard's "Current job" chart."""
+    from utils import heartbeat as hb
+
+    lines = []
+    monkeypatch.setattr(hb.Logger, "info", lambda msg, *a, **k: lines.append(msg))
+    manager = HeartbeatManager(os.path.join(tmp_path, "heartbeat.json"))
+    manager.start_operation("converting")
+    manager.complete_operation("converting", success=True)
+    done = [line for line in lines if "Completed operation 'converting'" in line]
+    assert done, lines
+    assert " with status 'success' task=parser started_at=" in done[0]
+    assert " duration_seconds=" in done[0]
+
+
+def test_completion_fields_skip_unreadable_times():
+    """A heartbeat entry without readable times adds nothing to the line."""
+    from utils.heartbeat import completion_fields
+
+    assert completion_fields({"started_at": None, "completed_at": None}) == ""
+    assert completion_fields({}) == ""

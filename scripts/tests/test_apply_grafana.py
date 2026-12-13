@@ -83,4 +83,52 @@ def test_dry_run_sends_nothing_and_leaves_notifications_alone(capsys):
     assert "contact-points" not in printed
     assert f"rule-groups/{m.RULE_GROUP}" in printed
     assert "Grafana is up to date." in printed
-    json.loads(json.dumps(apply_grafana.dashboard_body("prom")))
+    json.loads(json.dumps(apply_grafana.dashboard_body()))
+
+
+def test_dashboard_keeps_the_base_and_adds_current_job():
+    """The pushed dashboard is dashboard.json plus "Current job" and the
+    health panels, with no staging choice and no two panels overlapping."""
+    base = json.loads(apply_grafana.DASHBOARD_BASE.read_text())
+    dashboard = apply_grafana.dashboard_body()["dashboard"]
+    titles = [p["title"] for p in dashboard["panels"]]
+    for panel in base["panels"]:
+        assert panel["title"] in titles
+    assert "Current job" in titles
+    for panel in m.DASHBOARD_PANELS:
+        assert panel["title"] in titles
+    ids = [p["id"] for p in dashboard["panels"]]
+    assert len(ids) == len(set(ids))
+    assert dashboard["uid"] == m.DASHBOARD_UID
+    assert "staging" not in json.dumps(dashboard).lower()
+    env = [v for v in dashboard["templating"]["list"] if v["name"] == "env"]
+    assert env and env[0]["type"] == "constant" and env[0]["query"] == "production"
+    sources = [v for v in dashboard["templating"]["list"] if v["type"] == "datasource"]
+    assert sources and all(v["hide"] == 2 for v in sources)
+    cells = set()
+    for panel in dashboard["panels"]:
+        g = panel["gridPos"]
+        for x in range(g["x"], g["x"] + g["w"]):
+            for y in range(g["y"], g["y"] + g["h"]):
+                assert (x, y) not in cells, panel["title"]
+                cells.add((x, y))
+
+
+def test_current_job_reads_what_the_fetcher_logs():
+    """The chart's query matches the completed-operation line the fetcher
+    writes, and every task it colors is one the fetcher logs."""
+    from utils.heartbeat import OPERATION_TASKS, completion_fields, operation_task
+
+    line = (
+        "Heartbeat: Completed operation 'scraping' with status 'success'"
+        f" task={operation_task('scraping')}"
+        + completion_fields(
+            {"started_at": "2026-12-13T11:20:00", "completed_at": "2026-12-13T11:35:12"}
+        )
+    )
+    pattern = re.search(r"regexp `([^`]+)`", m.CURRENT_JOB_QUERY).group(1)
+    found = re.search(pattern, line)
+    assert found, line
+    assert found.group("task") == "scrape"
+    assert found.group("duration_seconds") == "912.0"
+    assert set(OPERATION_TASKS.values()) <= set(m.TASK_COLORS)

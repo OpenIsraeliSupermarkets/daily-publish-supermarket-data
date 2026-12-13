@@ -8,7 +8,11 @@ docs/decisions/fetcher-health-alerts.md.
 Two parts:
   1. ALERTS: what notifies Sefi. A firing alert goes through the stack's
      notification policy and contact point, which this repo does not touch.
-  2. DASHBOARD_PANELS: the "Daily publish: data-fetcher" dashboard.
+  2. The "Daily publish: data-fetcher" dashboard: dashboard.json beside this
+     file (the log, publish and scrape results, and the machine), with
+     CURRENT_JOB and DASHBOARD_PANELS added under its top row of numbers.
+     Edit dashboard.json for the rest; changes made in the Grafana UI are
+     replaced on the next apply.
 
 The series come from Alloy on the production machine
 (observability/config.alloy):
@@ -136,8 +140,27 @@ ALERTS = [
 
 
 # ---------------------------------------------------------------------------
-# 2. The dashboard: the alerts' state on top, then one graph each.
+# 2. The dashboard. dashboard.json is the base; these panels go under its top
+#    row of numbers: "Current job", then the alerts' state and one graph each.
 # ---------------------------------------------------------------------------
+
+# "Current job": each run of an operation is a bar at its start time, as tall
+# as it took, colored by task. The fetcher logs task, started_at and
+# duration_seconds on each completed operation (utils/heartbeat.py); runs
+# logged before that have none and do not show.
+CURRENT_JOB_QUERY = (
+    '{pipeline="daily-publish", env="$env", host=~"$host", container="data-fetcher"}'
+    ' |= "Heartbeat: Completed operation" |= "duration_seconds="'
+    " | regexp `task=(?P<task>\\S+) started_at=(?P<started_at>\\S+)"
+    " duration_seconds=(?P<duration_seconds>[0-9.]+)`"
+)
+TASK_COLORS = {
+    "scrape": "blue",
+    "parser": "purple",
+    "publish": "green",
+    "clean": "orange",
+    "mongo": "yellow",
+}
 
 DASHBOARD_PANELS = [
     {
