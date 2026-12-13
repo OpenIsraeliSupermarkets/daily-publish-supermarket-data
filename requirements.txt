@@ -2,7 +2,7 @@ il-supermarket-scraper>=1.1.5
 il-supermarket-parser>=1.0.19
 kagglehub==1.0.0
 schedule==1.2.2
-pydantic>=2,<3 # was pulled in by fastapi, which the removed API needed
+pydantic>=2.4.0,<3 # was pulled in by fastapi; 2.4.0 fixes a ReDoS (CVE-2024-3772)
 pymongo==4.6.3
 sqlalchemy==2.0.27
 filelock==3.18.0
