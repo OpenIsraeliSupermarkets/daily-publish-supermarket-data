@@ -5,12 +5,10 @@ and storage throughout the supermarket data processing pipeline.
 
 Modules:
     raw_schema: Contains models for internal data storage and processing
-    response: Contains models for API responses and service health
 
 The models in this package define the structure of:
 - Supermarket data files and their contents
 - Scraper status and execution logs
-- API responses and health checks
 - Database models for both short-term and long-term storage
 """
 
@@ -33,18 +31,6 @@ from .raw_schema import (
     list_all_dynamic_tables,
 )
 
-from .response import (
-    ScrapedFile,
-    ScrapedFiles,
-    TypeOfFileScraped,
-    AvailableChains,
-    RawFileContent,
-    FileContent,
-    PaginatedFileContent,
-    ServiceHealth,
-    LongTermDatabaseHealth,
-    ShortTermDatabaseHealth,
-)
 
 __all__ = [
     # From raw_schema
@@ -64,15 +50,4 @@ __all__ = [
     "get_table_name",
     "file_name_to_table",
     "list_all_dynamic_tables",
-    # From response
-    "ScrapedFile",
-    "ScrapedFiles",
-    "TypeOfFileScraped",
-    "AvailableChains",
-    "RawFileContent",
-    "FileContent",
-    "PaginatedFileContent",
-    "ServiceHealth",
-    "LongTermDatabaseHealth",
-    "ShortTermDatabaseHealth",
 ]
