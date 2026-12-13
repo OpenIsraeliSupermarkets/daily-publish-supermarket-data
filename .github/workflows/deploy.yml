@@ -1,20 +1,18 @@
 name: Deploy
 
-# Deploys the API and the data-fetcher, to one of two places (#227):
-#   production  home-server (runner label `production`), images published by
-#               release.yml. Called by release.yml with the new tag, or run by
-#               hand (default tag: VERSION on main).
-#   staging     the `testing` runner, on every push to develop while the
-#               repository variable STAGING_RUNNER_UP is "true" (the machine
-#               is temporary; with the variable unset a push deploys nothing,
-#               instead of queueing jobs for a runner that is gone). Images are
-#               built there from develop, the fetcher publishes to the test
-#               Kaggle dataset, and Discord is off. develop is tried here for
-#               a day or two before it goes to main. Staging only checks the
-#               Kaggle publish: no API, no Mongo, no api_update (#261).
+# Deploys the API and the data-fetcher to production: the self-hosted runner
+# labelled `production`. There is no staging any more (Sefi, 2026-12-13):
+# develop no longer deploys on push, and every run is production.
+#
+# All three jobs (api, fetcher, settle) ask for the `production` label. GitHub
+# gives each job to any one idle runner with that label, so with two machines
+# labelled `production` one deploy can put the API on one machine and the
+# fetcher on the other, and settle checks whichever it lands on.
+# Called by release.yml with the new tag on every merge to main, or run by hand
+# (default tag: VERSION on main).
 #
 # What it does:
-#   action=deploy  1. api: restart the API on the release
+#   action=deploy  1. api: restart the API on the release, start Alloy
 #                  2. fetcher: stop the running fetcher, start the release in
 #                     persist mode (#214), check it is healthy, roll back if not
 #                  3. settle: wait 5 minutes, then check every container is
@@ -30,15 +28,8 @@ name: Deploy
 # any moment: the fetcher exits at once, and the next start resumes the step
 # it was in from that step's own progress (#211).
 on:
-  push:
-    branches: [develop]
   workflow_dispatch:
     inputs:
-      where:
-        description: "production (default) or staging (the testing runner, this branch's code)"
-        type: choice
-        options: [production, staging]
-        default: production
       action:
         description: "deploy (default), stop or clean (fetcher only)"
         type: choice
@@ -60,54 +51,31 @@ on:
 permissions:
   contents: read
 
-# Never two deploys to the same place at the same time.
+# Never two deploys at the same time.
 concurrency:
-  group: deploy-${{ (github.event_name == 'push' || inputs.where == 'staging') && 'staging' || 'production' }}
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
-  # ---- 0. Where to deploy, and what -------------------------------------
-  # A push to develop, or a run by hand with where=staging, is staging;
-  # anything else is production. A push has no inputs, so the action defaults
-  # to deploy.
+  # ---- 0. What to deploy ------------------------------------------------
   target:
     runs-on: ubuntu-24.04
     outputs:
-      staging: ${{ steps.pick.outputs.staging }}
-      runner: ${{ steps.pick.outputs.runner }}
-      dataset: ${{ steps.pick.outputs.dataset }}
       tag: ${{ steps.pick.outputs.tag }}
       action: ${{ steps.pick.outputs.action }}
-      skip: ${{ steps.pick.outputs.skip }}
     steps:
       - id: pick
         run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.where }}" = "staging" ]; then
-            echo "staging=true" >> $GITHUB_OUTPUT
-            echo "runner=testing" >> $GITHUB_OUTPUT
-            echo "dataset=erlichsefi/test-super-dataset-2" >> $GITHUB_OUTPUT
-            echo "tag=dev-${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
-          else
-            echo "staging=false" >> $GITHUB_OUTPUT
-            echo "runner=production" >> $GITHUB_OUTPUT
-            echo "dataset=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_OUTPUT
-            echo "tag=${{ inputs.tag }}" >> $GITHUB_OUTPUT
-          fi
+          echo "tag=${{ inputs.tag }}" >> $GITHUB_OUTPUT
           echo "action=${{ inputs.action || 'deploy' }}" >> $GITHUB_OUTPUT
-          # A push while the staging machine is gone deploys nothing.
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ vars.STAGING_RUNNER_UP }}" != "true" ]; then
-            echo "skip=true" >> $GITHUB_OUTPUT
-            echo "STAGING_RUNNER_UP is not true: no staging deploy for this push"
-          fi
 
   # ---- 1. The API -------------------------------------------------------
-  # Production only: staging has no API (#261).
   api:
     needs: target
-    if: needs.target.outputs.skip != 'true' && needs.target.outputs.action == 'deploy' && needs.target.outputs.staging != 'true'
+    if: needs.target.outputs.action == 'deploy'
     runs-on:
       - self-hosted
-      - ${{ needs.target.outputs.runner }}
+      - production
 
     steps:
       - uses: actions/checkout@v4
@@ -130,11 +98,9 @@ jobs:
           echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
           echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
           echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
-          echo "KAGGLE_DATASET_REMOTE_NAME=${{ needs.target.outputs.dataset }}" >> $GITHUB_ENV
+          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
           echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
-          # Staging never posts to the prod alerts channel.
-          echo "DISCORD_WEBHOOK_URL=${{ needs.target.outputs.staging != 'true' && secrets.DISCORD_WEBHOOK_URL || '' }}" >> $GITHUB_ENV
-          echo "STAGING=${{ needs.target.outputs.staging }}" >> $GITHUB_ENV
+          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
 
       - name: Resolve the release
         run: |
@@ -143,16 +109,10 @@ jobs:
           echo "Using release $tag"
           echo "IMAGE_TAG=$tag" >> $GITHUB_ENV
 
-      # Step 2: get the image first, so the API is never stopped for a missing
-      # one: built here from develop on staging, pulled from the release on
-      # production.
+      # Step 2: pull the release's image first, so the API is never stopped
+      # for a missing one.
       - name: Get the API image
-        run: |
-          if [ "$STAGING" = "true" ]; then
-            docker compose build api
-          else
-            docker compose pull api
-          fi
+        run: docker compose pull api
 
       # Step 3: stop only the API. `down --remove-orphans` would also stop the
       # persistent data-fetcher and Mongo (#214).
@@ -181,7 +141,7 @@ jobs:
           GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
           GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
           GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
-          ALLOY_ENV: ${{ needs.target.outputs.staging == 'true' && 'staging' || 'production' }}
+          ALLOY_ENV: production
           ALLOY_HOST: ${{ runner.name }}
         run: |
           if [ -z "$GRAFANA_CLOUD_PROMETHEUS_URL" ] || [ -z "$GRAFANA_CLOUD_LOKI_URL" ] || [ -z "$GRAFANA_CLOUD_API_TOKEN" ]; then
@@ -195,11 +155,10 @@ jobs:
   # ---- 2. The data-fetcher ----------------------------------------------
   fetcher:
     needs: target
-    if: needs.target.outputs.skip != 'true'
     runs-on:
       - self-hosted
-      - ${{ needs.target.outputs.runner }}
-    # Get the image (pull up to 10 min, or build on staging), stop (2 min), start and wait for healthy (10 min),
+      - production
+    # Get the image (pull up to 10 min), stop (2 min), start and wait for healthy (10 min),
     # and a roll back if it is not.
     timeout-minutes: 40
     steps:
@@ -219,11 +178,9 @@ jobs:
           echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
           echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
           echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
-          echo "KAGGLE_DATASET_REMOTE_NAME=${{ needs.target.outputs.dataset }}" >> $GITHUB_ENV
+          echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/israeli-supermarkets-2024" >> $GITHUB_ENV
           echo "LOG_LEVEL=WARNING" >> $GITHUB_ENV
-          # Staging never posts to the prod alerts channel.
-          echo "DISCORD_WEBHOOK_URL=${{ needs.target.outputs.staging != 'true' && secrets.DISCORD_WEBHOOK_URL || '' }}" >> $GITHUB_ENV
-          echo "STAGING=${{ needs.target.outputs.staging }}" >> $GITHUB_ENV
+          echo "DISCORD_WEBHOOK_URL=${{ secrets.DISCORD_WEBHOOK_URL }}" >> $GITHUB_ENV
           echo "NUM_OF_PROCESSES=${{ vars.NUM_OF_PROCESSES || '5' }}" >> $GITHUB_ENV
           echo "NUM_OF_PARSING_PROCESSES=${{ vars.NUM_OF_PARSING_PROCESSES }}" >> $GITHUB_ENV
           echo "DATA_FETCHER_MEMORY_LIMIT=${{ vars.DATA_FETCHER_MEMORY_LIMIT || '4G' }}" >> $GITHUB_ENV
@@ -240,9 +197,7 @@ jobs:
           echo "DATA_FETCHER_STOP_GRACE=120s" >> $GITHUB_ENV
           # Docker rotates stdout; no ever-growing logging.log in the container.
           echo "LOG_FILE=" >> $GITHUB_ENV
-          # Staging feeds only the Kaggle publish: no short-term database, so
-          # the cycle skips api_update and needs no Mongo (#261).
-          echo "OUTPUT_DESTINATION=${{ needs.target.outputs.staging == 'true' && 'none' || 'mongo' }}" >> $GITHUB_ENV
+          echo "OUTPUT_DESTINATION=mongo" >> $GITHUB_ENV
 
       - name: Resolve the release
         run: |
@@ -261,15 +216,11 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       # Step 2: get the image first, so the fetcher is never stopped for one
-      # that isn't there. Staging builds it here from develop. Production pulls
-      # it; release.yml pushes it just before, so retry while it lands.
+      # that isn't there. release.yml pushes it just before, so retry while it
+      # lands.
       - name: Get the fetcher image
         if: needs.target.outputs.action != 'stop'
         run: |
-          if [ "$STAGING" = "true" ]; then
-            docker compose build data_processor
-            exit 0
-          fi
           for i in 1 2 3 4 5 6 7 8 9 10; do
             docker compose pull data_processor && exit 0
             echo "Image not available yet, retrying in 60s ($i/10)"; sleep 60
@@ -301,16 +252,9 @@ jobs:
         if: needs.target.outputs.action != 'stop'
         run: mkdir -p "$APP_DATA_PATH" "$MONGO_DATA_PATH"
 
-      # Production only: staging has no Mongo (#261).
       - name: Make sure Mongo is up
-        if: needs.target.outputs.action != 'stop' && needs.target.outputs.staging != 'true'
+        if: needs.target.outputs.action != 'stop'
         run: docker compose up -d mongodb
-
-      # Staging only: remove the API and Mongo left from before #261. Mongo's
-      # data folder on disk is not touched.
-      - name: Remove the API and Mongo from staging
-        if: needs.target.outputs.staging == 'true'
-        run: docker compose rm --stop --force api mongodb
 
       # Step 4: start the release in persist mode.
       - name: Start the fetcher
@@ -337,29 +281,6 @@ jobs:
           fi
           exit 1
 
-      # Step 6 (staging only): Alloy, which the api job starts on production
-      # (#235). It sends to Grafana Cloud (#213), labelled env=staging and
-      # host=<runner name>. The deploy fails if Alloy does not run or
-      # Grafana Cloud refuses it.
-      - name: Start Alloy and check it sends
-        if: needs.target.outputs.staging == 'true' && needs.target.outputs.action == 'deploy'
-        env:
-          GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
-          GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
-          GRAFANA_CLOUD_LOKI_URL: ${{ secrets.GRAFANA_CLOUD_LOKI_URL }}
-          GRAFANA_CLOUD_LOKI_USER: ${{ secrets.GRAFANA_CLOUD_LOKI_USER }}
-          GRAFANA_CLOUD_API_TOKEN: ${{ secrets.GRAFANA_CLOUD_API_TOKEN }}
-          ALLOY_ENV: ${{ needs.target.outputs.staging == 'true' && 'staging' || 'production' }}
-          ALLOY_HOST: ${{ runner.name }}
-        run: |
-          if [ -z "$GRAFANA_CLOUD_PROMETHEUS_URL" ] || [ -z "$GRAFANA_CLOUD_LOKI_URL" ] || [ -z "$GRAFANA_CLOUD_API_TOKEN" ]; then
-            echo "::warning::The Grafana Cloud secrets are not set, so Alloy collects on this machine but sends nothing (#213)."
-          fi
-          docker compose --profile monitoring up -d --no-deps --force-recreate alloy
-          # Fail the deploy unless Alloy keeps running and Grafana Cloud
-          # accepts what it sends.
-          ./scripts/check_alloy.sh
-
   # ---- 3. Everything still up after 5 minutes ---------------------------
   # The fetcher job only waits for the first healthy report, which comes
   # within seconds. This job waits SETTLE_SECONDS (default 300) on the same
@@ -370,20 +291,19 @@ jobs:
   settle:
     needs: [target, api, fetcher]
     if: >-
-      always() && needs.target.outputs.skip != 'true' &&
+      always() &&
       needs.target.outputs.action == 'deploy' &&
       needs.fetcher.result == 'success' &&
       (needs.api.result == 'success' || needs.api.result == 'skipped')
     runs-on:
       - self-hosted
-      - ${{ needs.target.outputs.runner }}
+      - production
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - name: Wait, then check every service
         env:
-          STAGING: ${{ needs.target.outputs.staging }}
           APP_DATA_PATH: ${{ runner.workspace }}/app_data
           SETTLE_SECONDS: ${{ vars.DEPLOY_SETTLE_SECONDS || '300' }}
           GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}

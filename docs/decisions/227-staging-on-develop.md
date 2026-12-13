@@ -1,4 +1,6 @@
-# 227: develop is staging, on the `testing` runner
+# 227: develop is staging, on the `testing` runner (superseded)
+
+**Superseded (Sefi, 2026-12-13):** there is no staging any more, only production. `deploy.yml` no longer runs on pushes to `develop` and has no `where` input; every deploy goes to the runner labelled `production`. The `STAGING_RUNNER_UP` variable is no longer read. The rest of this record is kept as history.
 
 **Decision (Sefi, 2026-12-06):** before the persist-mode cut-over (#214) reaches prod, run it for real on another machine. Sefi added a self-hosted runner for this.
 
