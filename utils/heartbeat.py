@@ -25,6 +25,40 @@ HEALTH_METRICS_FILE = "fetcher_health.prom"
 # The monitor writes every 60 s; a status file older than this means it
 # stopped. Shared by healthcheck.py and the system test's fetcher_published.py (#204).
 HEALTH_STATUS_MAX_AGE_SECONDS = 300
+# The task each operation belongs to, for the dashboard's "Current job" chart
+# (observability/grafana/monitoring.py). Others keep their own name.
+OPERATION_TASKS = {
+    "scraping": "scrape",
+    "converting": "parser",
+    "publishing": "publish",
+    "clean_dump_files": "clean",
+    "clean_all_source_data": "clean",
+    "api_update": "mongo",
+    "reload_complete_api": "mongo",
+}
+
+
+def operation_task(operation: str) -> str:
+    """The task an operation belongs to: scrape, parser, publish, clean, ..."""
+    return OPERATION_TASKS.get(operation, operation)
+
+
+def completion_fields(entry: dict) -> str:
+    """
+    ' task=... started_at=... duration_seconds=...' for an operation's
+    heartbeat entry, appended to the completed-operation log line so Grafana
+    can place each run at its start time. Empty when a time is unreadable.
+    """
+    try:
+        started = datetime.fromisoformat(entry["started_at"]).astimezone()
+        completed = datetime.fromisoformat(entry["completed_at"]).astimezone()
+    except (KeyError, TypeError, ValueError):
+        return ""
+    duration = max((completed - started).total_seconds(), 0.0)
+    return (
+        f" started_at={started.isoformat(timespec='seconds')}"
+        f" duration_seconds={duration:.1f}"
+    )
 
 
 def stall_exit_minutes_from_env(default: int = 120) -> int:
@@ -185,8 +219,10 @@ class HeartbeatManager:
             ]
 
         self._write_heartbeat(data)
+        entry = data["operations"][operation]
         Logger.info(
-            f"Heartbeat: Completed operation '{operation}' with status '{data['operations'][operation]['status']}'"
+            f"Heartbeat: Completed operation '{operation}' with status '{entry['status']}'"
+            f" task={operation_task(operation)}{completion_fields(entry)}"
         )
 
     def update_heartbeat(self):

@@ -8,3 +8,9 @@
 - **Notifications:** the apply does not touch contact points or notification policies. A firing alert goes wherever the stack's notification policy sends it; each rule carries `severity=critical` and `pipeline=daily-publish` for routing.
 - **Needs:** repository secrets `GRAFANA_URL` and `GRAFANA_API_TOKEN` (service-account token, Editor role). Without them the apply warns and skips.
 - **First day:** until the first publish after this deploy, the fetcher has no `last_success` for publishing, and the "no publish" rule treats no data as fine. The other rules (health not reported, stalled, failed) cover that day.
+
+## Dashboard (Sefi, 2026-12-13)
+
+- **One dashboard, in code:** "Daily publish: data-fetcher" (uid `daily-publish-fetcher`) is `observability/grafana/dashboard.json`, the dashboard as it was in Grafana that day, production only (the `env` variable is a hidden constant). `scripts/apply_grafana.py` adds our panels and replaces the dashboard in Grafana on each apply, so edits made only in the Grafana UI are lost: change `dashboard.json` or `monitoring.py` instead.
+- **Current job** (Sefi: "a bar figure where x is the starting time, y is the duration and color is the task"): under the top row of numbers. Each completed operation logs `task=… started_at=… duration_seconds=…` (`utils/heartbeat.py`); the panel reads those lines from Loki and draws one bar per run, colored by task: scrape, parser (converting), publish, clean (both cleaning operations), mongo (api_update). Runs from before this change have no start time and do not show.
+- **Health and alerts:** the alert list and the six health graphs sit in their own row, above the Machine row.
