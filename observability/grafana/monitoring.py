@@ -1,0 +1,181 @@
+"""What Grafana Cloud watches on the daily publish's data-fetcher, as code.
+
+scripts/apply_grafana.py pushes this to the Grafana Cloud stack
+(.github/workflows/grafana_apply.yml). Change a rule here, in a PR: edits made
+in the Grafana UI are replaced on the next apply. Design:
+docs/decisions/fetcher-health-alerts.md.
+
+Two parts:
+  1. ALERTS: what notifies Sefi. A firing alert goes through the stack's
+     notification policy and contact point, which this repo does not touch.
+  2. DASHBOARD_PANELS: the "Daily publish: data-fetcher" dashboard.
+
+The series come from Alloy on the production machine
+(observability/config.alloy):
+  - fetcher_*: the data-fetcher's health monitor writes them every minute
+    (utils/heartbeat.py, fetcher_health.prom);
+  - up and container_*: Alloy's own scrape and cAdvisor.
+Every series carries pipeline="daily-publish" and env="production"; the host
+label is left out, so moving to another machine needs no change here.
+"""
+
+# ---------------------------------------------------------------------------
+# Names shared by the parts below.
+# ---------------------------------------------------------------------------
+
+PRODUCTION = 'pipeline="daily-publish",env="production"'
+# The data-fetcher container, as cAdvisor names it.
+FETCHER_CONTAINER = f'{PRODUCTION},name="data-fetcher"'
+
+# Our own folder, rule group and dashboard, apart from anything else in the
+# stack, so no other apply overwrites them.
+FOLDER_UID = "daily-publish-fetcher"
+FOLDER_TITLE = "Daily publish: data-fetcher"
+RULE_GROUP = "daily-publish-fetcher"
+DASHBOARD_UID = "daily-publish-fetcher"
+DASHBOARD_TITLE = "Daily publish: data-fetcher"
+
+
+def hours_since_success(operation):
+    """Seconds since `operation` last ended well. The fetcher keeps the last
+    success across restarts; the 3-day window only matters if the series
+    disappeared, which the "health not reported" alert catches first."""
+    return (
+        "time() - max(max_over_time("
+        f'fetcher_operation_last_success_timestamp_seconds{{{PRODUCTION},operation="{operation}"}}'
+        "[3d]))"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. Alerts.
+#
+# Each rule is: a PromQL query that returns one number per series; a
+# comparison; and how long it must hold before the alert fires ("for").
+# "no_data_fires" says what to do when the query returns nothing. A summary
+# may name a label of the series, like {{ $labels.operation }}.
+# ---------------------------------------------------------------------------
+
+ALERTS = [
+    # The machine stopped sending anything: it, Docker or Alloy is down.
+    {
+        "uid": "daily-publish-silent",
+        "title": "Production machine silent",
+        "query": f"count(up{{{PRODUCTION}}} == 1)",
+        "fires_when": ("lt", 1),
+        "for": "10m",
+        "no_data_fires": True,
+        "summary": "No metrics from the daily publish's production machine for 10 minutes. The machine, Docker or Alloy is down.",
+    },
+    # The fetcher's health monitor writes every minute. No fresh report means
+    # the container is stopped or the monitor died. The deploy restarts the
+    # container in about a minute, well inside the 15 minutes this allows.
+    {
+        "uid": "daily-publish-health-missing",
+        "title": "data-fetcher health not reported",
+        "query": f"max(time() - fetcher_health_checked_timestamp_seconds{{{PRODUCTION}}})",
+        "fires_when": ("gt", 600),
+        "for": "5m",
+        "no_data_fires": True,
+        "summary": "The data-fetcher has not reported its health for 15 minutes. Its container is stopped or its health monitor died.",
+    },
+    # The fetcher made no progress for an hour, the same limit its own health
+    # check uses (HEALTHCHECK_MAX_AGE_SECONDS). After 2 hours it exits and
+    # Docker restarts it (FETCHER_STALL_EXIT_MINUTES).
+    {
+        "uid": "daily-publish-fetcher-stalled",
+        "title": "data-fetcher stalled",
+        "query": f"max(fetcher_idle_seconds{{{PRODUCTION}}})",
+        "fires_when": ("gt", 3600),
+        "for": "5m",
+        "no_data_fires": False,
+        "summary": "The data-fetcher has made no progress for over an hour. It restarts itself after 2 hours.",
+    },
+    # An operation's last run failed. One alert per operation.
+    {
+        "uid": "daily-publish-operation-failed",
+        "title": "data-fetcher operation failed",
+        "query": f"max by (operation) (fetcher_operation_failed{{{PRODUCTION}}})",
+        "fires_when": ("gt", 0),
+        "for": "0m",
+        "no_data_fires": False,
+        "summary": "The data-fetcher's {{ $labels.operation }} step failed. It clears when the next run of that step succeeds.",
+    },
+    # The daily publish to Kaggle was missed: 24 hours, plus 2 of slack.
+    {
+        "uid": "daily-publish-no-publish",
+        "title": "No publish to Kaggle for 26 hours",
+        "query": hours_since_success("publishing"),
+        "fires_when": ("gt", 26 * 3600),
+        "for": "5m",
+        "no_data_fires": False,
+        "summary": "The data-fetcher has not published to Kaggle for over 26 hours.",
+    },
+    # No scrape ended well for 6 hours: several missed runs in a row.
+    {
+        "uid": "daily-publish-no-scrape",
+        "title": "No successful scrape for 6 hours",
+        "query": hours_since_success("scraping"),
+        "fires_when": ("gt", 6 * 3600),
+        "for": "5m",
+        "no_data_fires": False,
+        "summary": "The data-fetcher has not finished a scrape for over 6 hours.",
+    },
+    # The container keeps restarting: crashes, out-of-memory kills, or the
+    # stall exit above.
+    {
+        "uid": "daily-publish-fetcher-restarting",
+        "title": "data-fetcher keeps restarting",
+        "query": f"max(changes(container_start_time_seconds{{{FETCHER_CONTAINER}}}[1h]))",
+        "fires_when": ("gt", 2),
+        "for": "0m",
+        "no_data_fires": False,
+        "summary": "The data-fetcher container restarted more than twice in the last hour.",
+    },
+]
+
+
+# ---------------------------------------------------------------------------
+# 2. The dashboard: the alerts' state on top, then one graph each.
+# ---------------------------------------------------------------------------
+
+DASHBOARD_PANELS = [
+    {
+        "title": "Healthy (1) or not (0)",
+        "query": f"max(fetcher_healthy{{{PRODUCTION}}})",
+        "unit": "short",
+    },
+    {
+        "title": "Minutes since the last progress",
+        "query": f"max(fetcher_idle_seconds{{{PRODUCTION}}}) / 60",
+        "unit": "short",
+    },
+    {
+        "title": "Hours since each operation last ended well",
+        "query": (
+            "(time() - max by (operation) "
+            f"(fetcher_operation_last_success_timestamp_seconds{{{PRODUCTION}}})) / 3600"
+        ),
+        "unit": "short",
+        "legend": "{{operation}}",
+    },
+    {
+        "title": "Failed operations",
+        "query": f"max by (operation) (fetcher_operation_failed{{{PRODUCTION}}})",
+        "unit": "short",
+        "legend": "{{operation}}",
+    },
+    {
+        "title": "data-fetcher memory (% of limit)",
+        "query": (
+            f"100 * max(container_memory_working_set_bytes{{{FETCHER_CONTAINER}}})"
+            f" / max(container_spec_memory_limit_bytes{{{FETCHER_CONTAINER}}})"
+        ),
+        "unit": "percent",
+    },
+    {
+        "title": "data-fetcher restarts, per hour",
+        "query": f"max(changes(container_start_time_seconds{{{FETCHER_CONTAINER}}}[1h]))",
+        "unit": "short",
+    },
+]

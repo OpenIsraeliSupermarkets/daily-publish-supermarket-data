@@ -113,6 +113,8 @@ services:
       # Per-container counters and the data-fetcher's log, through Docker
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker:/var/lib/docker:ro
+      # The data-fetcher's health metrics (fetcher_health.prom), read-only
+      - ${APP_DATA_PATH:-./app_data}:/fetcher_app_data:ro
 
 volumes:
   app_data:

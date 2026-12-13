@@ -7,7 +7,12 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from utils.heartbeat import HealthMonitor, stall_exit_minutes_from_env
+from utils.heartbeat import (
+    HealthMonitor,
+    HeartbeatManager,
+    health_metrics_text,
+    stall_exit_minutes_from_env,
+)
 
 
 def _write(path, data):
@@ -236,3 +241,102 @@ def test_read_status_gives_the_report_verdict(tmp_path):
     healthy, message = HealthMonitor.read_status(str(tmp_path), max_age_seconds=300)
 
     assert (healthy, message) == (report["healthy"], report["message"])
+
+
+# The health as metrics, for Alloy and Grafana
+
+
+def _metrics(app_data):
+    with open(os.path.join(app_data, "fetcher_health.prom"), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_each_check_writes_the_health_metrics(tmp_path):
+    _heartbeat(tmp_path, datetime.now())
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert "fetcher_healthy 1\n" in text
+    assert "fetcher_health_checked_timestamp_seconds " in text
+    assert 'fetcher_operation_failed{operation="scraping"} 0' in text
+    assert not os.path.exists(os.path.join(tmp_path, "fetcher_health.prom.tmp"))
+
+
+def test_a_failed_operation_shows_in_the_metrics(tmp_path):
+    _heartbeat(tmp_path, datetime.now(), operation="publishing", status="failed")
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert "fetcher_healthy 0\n" in text
+    assert 'fetcher_operation_failed{operation="publishing"} 1' in text
+
+
+def test_metrics_give_when_each_operation_last_succeeded():
+    done = datetime(2026, 12, 13, 9, 0).astimezone()
+    text = health_metrics_text(
+        True,
+        12.4,
+        1_800_000_000,
+        {"scraping": {"status": "running"}, 'odd"name': {"status": "failed"}},
+        {"publishing": done.isoformat(), "broken": "not a date"},
+    )
+
+    assert "fetcher_idle_seconds 12\n" in text
+    assert "fetcher_health_checked_timestamp_seconds 1800000000\n" in text
+    assert (
+        'fetcher_operation_last_success_timestamp_seconds{operation="publishing"} '
+        f"{done.timestamp():.0f}"
+    ) in text
+    assert 'operation="broken"' not in text
+    assert 'fetcher_operation_failed{operation="scraping"} 0' in text
+    assert 'fetcher_operation_failed{operation="odd\\"name"} 1' in text
+    assert text.endswith("\n")
+
+
+def test_a_success_still_counts_after_a_restart(tmp_path):
+    # The daily publish ended well, then the container restarted.
+    manager = HeartbeatManager(os.path.join(tmp_path, "heartbeat.json"))
+    manager.reset()
+    manager.start_operation("publishing")
+    manager.complete_operation("publishing", success=True)
+    manager.reset()
+    manager.start_operation("scraping")
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert (
+        'fetcher_operation_last_success_timestamp_seconds{operation="publishing"}'
+        in text
+    )
+    assert 'fetcher_operation_failed{operation="publishing"}' not in text
+
+
+def test_a_failure_keeps_the_last_success(tmp_path):
+    manager = HeartbeatManager(os.path.join(tmp_path, "heartbeat.json"))
+    manager.start_operation("publishing")
+    manager.complete_operation("publishing", success=True)
+    manager.start_operation("publishing")
+    manager.complete_operation("publishing", success=False, error="429")
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert 'fetcher_operation_failed{operation="publishing"} 1' in text
+    assert 'last_success_timestamp_seconds{operation="publishing"}' in text
+
+
+def test_without_a_heartbeat_the_metrics_still_have_the_verdict(tmp_path):
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert "fetcher_healthy 0\n" in text
+    assert "fetcher_operation_failed" not in text

@@ -8,14 +8,16 @@
 // Every series and log line carries three labels, so this pipeline never
 // mixes with others in the same Grafana Cloud stack:
 //   pipeline = "daily-publish"
-//   env      = "staging" (push to develop) or "production" (release)
-//   host     = the runner's name (for example "wsl")
+//   env      = "production" (deploy.yml) or "system-test"
+//   host     = the runner's name (for example "home-server")
 //
 // What it collects can still be looked at on the machine itself, in Alloy's
 // web page on http://127.0.0.1:12345 (Graph, and Live debugging on each
 // component).
 //
 // What it collects:
+//   - the data-fetcher's own health: the health monitor's verdict and when
+//     each operation last ended well or failed (fetcher_health.prom, below);
 //   - host memory, swap, OOM kills, disk and load (node exporter);
 //   - memory, CPU and start time per container (cAdvisor);
 //   - the data-fetcher container's log, without DEBUG lines.
@@ -32,7 +34,14 @@ prometheus.exporter.unix "host" {
 	sysfs_path  = "/host/sys"
 	rootfs_path = "/rootfs"
 
-	set_collectors = ["meminfo", "vmstat", "filesystem", "loadavg"]
+	set_collectors = ["meminfo", "vmstat", "filesystem", "loadavg", "textfile"]
+
+	// The data-fetcher's health monitor writes fetcher_health.prom into its
+	// app_data every minute (utils/heartbeat.py). docker-compose.yml mounts
+	// that folder here, read-only. Alerts on it: observability/grafana/.
+	textfile {
+		directory = "/fetcher_app_data"
+	}
 
 	filesystem {
 		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs)$"
@@ -61,11 +70,11 @@ prometheus.scrape "containers" {
 	forward_to      = [prometheus.relabel.keep_needed.receiver]
 }
 
-// Step 4: keep only the series monitoring will use (about 70).
+// Step 4: keep only the series monitoring will use (about 80).
 prometheus.relabel "keep_needed" {
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|node_memory_(MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_vmstat_oom_kill|node_filesystem_(avail|size)_bytes|node_load(1|5)|container_(memory_working_set_bytes|spec_memory_limit_bytes|cpu_usage_seconds_total|start_time_seconds)"
+		regex         = "up|fetcher_.+|node_textfile_scrape_error|node_memory_(MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_vmstat_oom_kill|node_filesystem_(avail|size)_bytes|node_load(1|5)|container_(memory_working_set_bytes|spec_memory_limit_bytes|cpu_usage_seconds_total|start_time_seconds)"
 		action        = "keep"
 	}
 

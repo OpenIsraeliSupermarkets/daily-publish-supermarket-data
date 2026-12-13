@@ -8,7 +8,9 @@
 #   2. Alloy's web endpoint does not answer, or a component is not healthy;
 #   3. Grafana Cloud refuses what Alloy sends (wrong URL, user or token), or
 #      no metrics have gone out after ALLOY_CHECK_SECONDS (default 180).
-# Without the Grafana Cloud secrets it only does checks 1 and 2.
+#   4. (2b below) the fetcher has written fetcher_health.prom into
+#      APP_DATA_PATH, but Alloy does not read it.
+# Without the Grafana Cloud secrets it only does checks 1, 2 and 4.
 # With ALLOY_REQUIRE_LOGS=1 (check_services.sh, after the fetcher has run a
 # while) it also fails when no log line has reached Grafana Cloud.
 #
@@ -58,6 +60,16 @@ bad = [f'{c.get("localID")}: {c.get("health", {}).get("message", "")}'
 print(f"Alloy: {len(components)} components, unhealthy: {bad or 'none'}")
 raise SystemExit(1 if bad else 0)
 PY
+
+# 2b. Alloy reads the data-fetcher's health metrics (fetcher_health.prom),
+# once the fetcher has written them into APP_DATA_PATH.
+if [ -n "${APP_DATA_PATH:-}" ] && [ -f "$APP_DATA_PATH/fetcher_health.prom" ]; then
+  curl -sf "$ADDR/api/v0/component/prometheus.exporter.unix.host/metrics" > /tmp/alloy_host.txt \
+    || fail "could not read its host exporter page"
+  grep -q '^fetcher_healthy ' /tmp/alloy_host.txt \
+    || fail "it does not read the data-fetcher's health from $APP_DATA_PATH/fetcher_health.prom. Check the /fetcher_app_data mount in docker-compose.yml."
+  echo "Alloy reads the data-fetcher's health: $(grep '^fetcher_healthy ' /tmp/alloy_host.txt)"
+fi
 
 if [ -z "${GRAFANA_CLOUD_PROMETHEUS_URL:-}" ] || [ -z "${GRAFANA_CLOUD_LOKI_URL:-}" ] || [ -z "${GRAFANA_CLOUD_API_TOKEN:-}" ]; then
   echo "::warning::Alloy runs, but the Grafana Cloud secrets are not set, so nothing is sent (#213)."
