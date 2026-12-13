@@ -162,7 +162,10 @@ sample_container_usage() {
                 usage=$(( $(cat $c/cpuacct/cpuacct.usage) / 1000 ))
             fi
             echo $((cur - inactive)) $usage' 2>/dev/null)
-        if [ -n "$mem" ]; then
+        # Numbers only: when the container exits between the check above and
+        # the exec, docker prints its exec error on stdout, which must not
+        # end the sampling before the result is written.
+        if [[ "$mem" =~ ^-?[0-9]+$ && "$cpu" =~ ^[0-9]+$ ]]; then
             [ "$mem" -gt "$peak" ] && peak=$mem
             cpu_usec=$cpu
         fi
