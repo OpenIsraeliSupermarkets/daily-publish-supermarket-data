@@ -188,16 +188,19 @@ LOKI = {"type": "loki", "uid": "${ds_loki}"}
 
 
 def current_job_panel(panel_id, y):
-    """Each run of an operation: a bar at its start time, as tall as it took,
-    colored by task. The log lines are turned into one series per task."""
+    """Each run of an operation, colored by task: at each log line about it
+    (started, every minute while running, completed), how long it had run.
+    So a run rises from its start time to its full duration, and the run
+    going now keeps growing at the right edge."""
     return {
         "id": panel_id,
         "type": "timeseries",
         "title": "Current job",
         "description": (
-            "Each bar is one run of an operation: it starts at the run's start "
-            "time, its height is how long it took, and its color is the task "
-            "(scrape, parser, publish, clean, mongo)."
+            "Each shape is one run of an operation, colored by its task "
+            "(scrape, parser, publish, clean, mongo). It starts at the run's "
+            "start time and rises to how long the run took; the run going now "
+            "keeps growing at the right edge."
         ),
         "datasource": LOKI,
         "gridPos": {"x": 0, "y": y, "w": 24, "h": 9},
@@ -217,20 +220,19 @@ def current_job_panel(panel_id, y):
             },
             {
                 "id": "filterFieldsByName",
-                "options": {
-                    "include": {"names": ["started_at", "duration_seconds", "task"]}
-                },
+                "options": {"include": {"names": ["Time", "duration_seconds", "task"]}},
             },
             {
                 "id": "convertFieldType",
                 "options": {
                     "fields": {},
                     "conversions": [
-                        {"targetField": "started_at", "destinationType": "time"},
                         {"targetField": "duration_seconds", "destinationType": "number"},
                     ],
                 },
             },
+            # Loki returns the newest line first; a graph needs time order.
+            {"id": "sortBy", "options": {"sort": [{"field": "Time", "desc": False}]}},
             {
                 "id": "partitionByValues",
                 "options": {
@@ -247,14 +249,16 @@ def current_job_panel(panel_id, y):
                 "displayName": "${__field.labels.task}",
                 "color": {"mode": "palette-classic-by-name"},
                 "custom": {
-                    "drawStyle": "bars",
-                    # The bar starts at the run's start time.
-                    "barAlignment": 1,
-                    "fillOpacity": 80,
+                    "drawStyle": "line",
+                    "lineInterpolation": "linear",
                     "lineWidth": 1,
+                    "fillOpacity": 60,
                     "showPoints": "always",
-                    "pointSize": 6,
+                    "pointSize": 4,
                     "spanNulls": False,
+                    # A run logs a line a minute; a longer gap is between
+                    # two runs, so the line breaks there.
+                    "insertNulls": 180000,
                     "stacking": {"group": "A", "mode": "none"},
                 },
             },

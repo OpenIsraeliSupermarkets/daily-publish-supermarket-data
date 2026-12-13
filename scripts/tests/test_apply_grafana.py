@@ -115,8 +115,8 @@ def test_dashboard_keeps_the_base_and_adds_current_job():
 
 
 def test_current_job_reads_what_the_fetcher_logs():
-    """The chart's query matches the completed-operation line the fetcher
-    writes, and every task it colors is one the fetcher logs."""
+    """The chart's query matches the started, running and completed lines the
+    fetcher writes, and every task it colors is one the fetcher logs."""
     from utils.heartbeat import OPERATION_TASKS, completion_fields, operation_task
 
     line = (
@@ -132,3 +132,29 @@ def test_current_job_reads_what_the_fetcher_logs():
     assert found.group("task") == "scrape"
     assert found.group("duration_seconds") == "912.0"
     assert set(OPERATION_TASKS.values()) <= set(m.TASK_COLORS)
+
+
+def test_current_job_keeps_the_running_and_started_lines():
+    from datetime import datetime, timedelta
+
+    from utils.heartbeat import completion_fields
+
+    pattern = re.search(r"regexp `([^`]+)`", m.CURRENT_JOB_QUERY).group(1)
+    begun = datetime.now() - timedelta(minutes=5)
+    for kind in ("Started", "Running"):
+        line = f"Heartbeat: {kind} operation 'converting' task=parser" + completion_fields(
+            {"started_at": begun.isoformat()}, now=datetime.now()
+        )
+        assert re.search(r"Heartbeat: (Started|Running|Completed) operation", line)
+        found = re.search(pattern, line)
+        assert found and found.group("task") == "parser", line
+
+
+def test_the_header_shows_running_now_parses_and_uptime_from_the_fetcher():
+    dashboard = apply_grafana.dashboard_body()["dashboard"]
+    header = {p["title"]: p for p in dashboard["panels"] if p["gridPos"]["y"] == 1}
+    assert {"Running now", "Parses OK", "Scrapes OK", "Publishes OK"} <= set(header)
+    assert "'converting'" in header["Parses OK"]["targets"][0]["expr"]
+    assert "fetcher_running_operation_started" in header["Running now"]["targets"][0]["expr"]
+    uptime = header["Fetcher up for"]["targets"][0]["expr"]
+    assert "fetcher_process_started_timestamp_seconds" in uptime
