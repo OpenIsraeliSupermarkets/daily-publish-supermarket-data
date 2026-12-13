@@ -7,11 +7,16 @@ import os
 from sys import stdout
 from discord_logging.handler import DiscordHandler
 
+LOGGER_NAME = "data-fetcher"
+
 
 def build_logger():
     """create the logger instance"""
-    # Define logger
-    logger = logging.getLogger(os.getenv("LOG_LEVEL", "WARNING").upper())
+    # Define logger. Its name opens every line. It used to be named after
+    # LOG_LEVEL, so INFO lines began with "WARNING" and Grafana read them as
+    # warnings (2026-12-13). The level stays DEBUG: the dashboard and the
+    # system test read the INFO heartbeat lines.
+    logger = logging.getLogger(LOGGER_NAME)
 
     if not logger.handlers:
         logger.setLevel(logging.DEBUG)  # set logger level
