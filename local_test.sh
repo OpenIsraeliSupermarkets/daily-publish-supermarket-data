@@ -179,11 +179,25 @@ sample_container_usage() {
 # it runs. Sets seen_healthy=true once it reports healthy.
 fetcher_exited_while_healthy() {
     local container_name=$1
-    if [ "$(docker inspect -f '{{.State.Running}}' "$container_name" 2>/dev/null)" != "true" ]; then
+    local state running health_status
+    state=$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_name" 2>/dev/null)
+    running=${state%% *}
+    health_status=${state#* }
+    # A passed check counts even when it fell between two looks: a short run
+    # can be healthy for only a few seconds, and this looks every 5 s.
+    if docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}{{.ExitCode}} {{end}}{{end}}' "$container_name" 2>/dev/null | grep -qw 0; then
+        seen_healthy=true
+    fi
+    if [ "$running" != "true" ]; then
         return 0
     fi
-    health_status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_name")
     if [ "$health_status" == "unhealthy" ]; then
+        # Docker can report unhealthy as the container stops, right after the
+        # run ended: look again, and leave the verdict to the exit code then.
+        sleep 2
+        if [ "$(docker inspect -f '{{.State.Running}}' "$container_name" 2>/dev/null)" != "true" ]; then
+            return 0
+        fi
         echo -e "\033[31m$container_name turned unhealthy while running:\033[0m"
         docker inspect -f '{{range .State.Health.Log}}{{.End}} exit={{.ExitCode}} {{.Output}}{{end}}' "$container_name"
         return 2
