@@ -32,12 +32,12 @@ def _stub_operations(publisher, failing):
 
 
 def test_run_returns_failed_operations_and_still_runs_the_rest(publisher):
-    calls = _stub_operations(publisher, failing={"publishing"})
+    calls = _stub_operations(publisher, failing={"scraping"})
 
-    failed = publisher._execute_operations("publishing,clean_all_source_data")
+    failed = publisher._execute_operations("scraping,converting")
 
-    assert failed == ["publishing"]
-    assert calls == ["publishing", "clean_all_source_data"]
+    assert failed == ["scraping"]
+    assert calls == ["scraping", "converting"]
 
 
 def test_run_returns_empty_list_when_all_succeed(publisher):

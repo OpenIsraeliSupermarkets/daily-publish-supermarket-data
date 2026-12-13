@@ -18,6 +18,7 @@ from managers.quality_indicators import (
 )
 from remotes import KaggleUploader, MongoDbUploader
 from utils import now
+from utils.publish_state import CLEANED, UPLOADED, PublishStateFile
 
 
 class BaseSupermarketDataPublisher:
@@ -150,7 +151,7 @@ class BaseSupermarketDataPublisher:
             )
             task.start(
                 limit=self.limit,
-                when_date=self.when_date if self.when_date else now(backfill_hours=1),
+                when_date=self._scrape_day(),
                 re_download=re_download,
             )
             task.join()
@@ -158,6 +159,27 @@ class BaseSupermarketDataPublisher:
         except Exception as e:
             Logger.error("An error occurred during scraping: %s", e)
             raise e
+
+    def _scrape_day(self):
+        """The day the scraper asks the chains for (#246).
+
+        The scraper takes every file of that day it has not downloaded yet.
+        """
+        # Step 1: a day given by hand (WHEN) wins.
+        if self.when_date:
+            return self.when_date
+
+        # Step 2: normally the day one hour ago, so files a chain posts just
+        # before midnight are still picked up just after it.
+        one_hour_ago = now(backfill_hours=1)
+
+        # Step 3: but a day that was already published is closed. Its files
+        # are on Kaggle and the publish cleaned their download records, so
+        # asking for that day again would download all of it a second time.
+        published = PublishStateFile(self.app_folder).read()
+        if published and one_hour_ago.date() < published.day:
+            return now()
+        return one_hour_ago
 
     def _execute_converting(self):
         """
@@ -259,31 +281,35 @@ class BaseSupermarketDataPublisher:
         # if not, "compose" will clean it next time
         database.clean()
 
-    def _upload_and_clean(self, compose=True):
+    def _upload_and_clean(self):
         """
-        Upload data to Kaggle, then clean the local source data.
+        Upload data to Kaggle, then clean the source data (#211).
 
-        The source data is cleaned only after the upload succeeds. If the
-        upload fails or is interrupted (including SystemExit from SIGTERM or
-        KeyboardInterrupt), the data stays on disk so the next publish can
-        retry it.
-
-        Args:
-            compose: Whether to compose the dataset before uploading (default: True).
-                     This parameter is maintained for compatibility but is not used
-                     in the current implementation.
+        Each action is recorded in app_data/publish_state.json after it is
+        done, so a publish cut at any point picks up where it stopped: after
+        the upload it only cleans. A failed upload raises and keeps the source
+        data, so the next try uploads the same data.
 
         Raises:
-            Exception: Whatever uploading to Kaggle raised.
+            ValueError: If uploading to Kaggle fails.
         """
-        try:
-            # compose parameter is maintained for API compatibility
-            # but is not used in current implementation
-            self._upload_to_kaggle()
-        except Exception as e:
-            Logger.error("Failed to upload to kaggle")
-            raise e
+        publish_state = PublishStateFile(self.app_folder)
+
+        # 1. Upload, unless the last publish already did and was cut before
+        #    it cleaned.
+        if publish_state.status() == UPLOADED:
+            Logger.info("The last publish already uploaded; only cleaning")
+        else:
+            try:
+                self._upload_to_kaggle()
+            except Exception as e:
+                Logger.error("Failed to upload to kaggle; the source data is kept")
+                raise e
+            publish_state.record(UPLOADED, now())
+
+        # 2. Clean the source data, now that it is on Kaggle.
         self._clean_all_source_data()
+        publish_state.record(CLEANED, now())
 
     def _clean_all_dump_files(self):
         """

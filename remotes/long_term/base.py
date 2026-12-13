@@ -9,6 +9,8 @@ import datetime
 import os
 import shutil
 
+from utils.datetime_utils import now
+
 from .packer import StagedDatasetPacker
 
 
@@ -22,8 +24,11 @@ class LongTermDatabaseUploader(ABC):
 
     NO_INDEX = -1
 
-    def __init__(self, dataset_path: str, when: datetime.datetime):
+    def __init__(self, dataset_path: str, when: datetime.datetime | None = None):
         self.dataset_path = dataset_path
+        # A fixed time (WHEN, for a backfill), or None: then each new version
+        # is stamped with the time it is uploaded. In persist mode one process
+        # uploads for days, so a time taken at start would repeat (#216).
         self.when = when
         self._packer = StagedDatasetPacker()
 
@@ -156,14 +161,17 @@ class LongTermDatabaseUploader(ABC):
             return self.NO_INDEX
         return max(map(int, index.keys()))
 
+    def _version_time(self):
+        """The time a new version is stamped with: the fixed `when`, else now."""
+        return self.when if self.when else now()
+
     def _increase_index(self, index):
         """Increase the index of the dataset."""
+        stamp = self._version_time().strftime("%Y-%m-%d %H:%M:%S")
         if index is None or index == -1:
-            index = {self.NO_INDEX + 1: self.when.strftime("%Y-%m-%d %H:%M:%S")}
+            index = {self.NO_INDEX + 1: stamp}
         else:
-            index[str(max(map(int, index.keys())) + 1)] = self.when.strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
+            index[str(max(map(int, index.keys())) + 1)] = stamp
         return index
 
     def _build_pattern(self, chain=None, extension=None):

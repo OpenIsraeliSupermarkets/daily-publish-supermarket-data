@@ -193,6 +193,9 @@ class TestLargeFilePushManager:
             skiprows=ANY,
             names=["found_folder", "file_name"],
             chunksize=10000,
+            dtype=str,
+            keep_default_na=False,
+            na_values=[""],
         )
 
         # Verify database insertion was called
@@ -613,3 +616,83 @@ class TestLargeFilePushManager:
 
         # Process the file
         manager.process_file(test_file, cache_state)
+
+    def test_na_like_text_is_kept_and_empty_cells_are_filled(
+        self, temp_dir, mock_database_manager, cache_state
+    ):
+        """NA-like text is chain data and must not be forward-filled (#255).
+
+        Only an empty cell means "same as the row above" (delta encoding).
+        Chunks of 2 rows put some NA-like values right after a chunk boundary.
+        """
+        # Write a small delta-encoded CSV: rows 2-6 hold NA-like text,
+        # row 7 has an empty cell that must repeat row 6's value
+        test_file = "test_file.csv"
+        rows = [
+            "found_folder,file_name,manufacturecountry",
+            "folder,file_a.xml,IL",
+            ",,NA",
+            ",,N/A",
+            ",,null",
+            ",,None",
+            ",,nan",
+            ",,",
+        ]
+        with open(os.path.join(temp_dir, test_file), "w") as f:
+            f.write("\n".join(rows) + "\n")
+
+        # Push it in chunks of 2 and collect every row sent to the uploader
+        manager = LargeFilePushManager(temp_dir, mock_database_manager, 2)
+        manager.process_file(test_file, cache_state)
+        sent = [
+            item
+            for call_args in mock_database_manager._insert_to_destinations.call_args_list
+            for item in call_args.args[1]
+            if "file_complete" not in item
+        ]
+
+        # The text arrives unchanged; the empty cell repeats the previous row
+        assert [item["content"]["manufacturecountry"] for item in sent] == [
+            "IL",
+            "NA",
+            "N/A",
+            "null",
+            "None",
+            "nan",
+            "nan",
+        ]
+
+    def test_code_columns_are_pushed_as_the_original_text(
+        self, temp_dir, mock_database_manager, cache_state
+    ):
+        """Cells are pushed as the parser wrote them, never re-typed (#256).
+
+        Without dtype=str, pandas turns "00123" into 123, and an integer
+        column with an empty cell (delta encoding) into floats like 456.0.
+        """
+        # Write a small delta-encoded CSV: a leading-zero code, then an
+        # empty cell that must repeat it, then a plain integer code
+        test_file = "test_file.csv"
+        rows = [
+            "found_folder,file_name,itemcode,storeid",
+            "folder,file_a.xml,00123,001",
+            ",,,",
+            ",,456,",
+        ]
+        with open(os.path.join(temp_dir, test_file), "w") as f:
+            f.write("\n".join(rows) + "\n")
+
+        # Push it in chunks of 2 and collect every row sent to the uploader
+        manager = LargeFilePushManager(temp_dir, mock_database_manager, 2)
+        manager.process_file(test_file, cache_state)
+        sent = [
+            item
+            for call_args in mock_database_manager._insert_to_destinations.call_args_list
+            for item in call_args.args[1]
+            if "file_complete" not in item
+        ]
+
+        # Every value arrives as the original text
+        assert [
+            (item["content"]["itemcode"], item["content"]["storeid"]) for item in sent
+        ] == [("00123", "001"), ("00123", "001"), ("456", "001")]

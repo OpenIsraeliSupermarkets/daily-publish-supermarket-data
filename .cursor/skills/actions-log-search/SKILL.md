@@ -41,8 +41,10 @@ Never `gh run view --log` into the model. Read `excerpt_path` from the JSON if a
 |---|---|
 | `_prod_scrape.yml` | scrape / download / SAS / `data-fetcher` |
 | `_prod_publishing.yml` | Kaggle publish |
-| `_prod_deploy_api.yml` | production API |
+| `deploy.yml` | production deploy (API + persistent fetcher; `_prod_deploy_api.yml` before 2026-12-06) |
 | `template.yml` | reusable job used by prod scrape (search the **caller** workflow) |
+
+These one-shot workflows were deleted on 2026-12-06 (#214); their old runs stay in the Actions history. Since then prod runs in persist mode: its log is `docker logs data-fetcher` on home-server.
 | `system_test_pr.yml` | PR system tests |
 | `weekly-dependency-bump.yml` | dependency bump |
 

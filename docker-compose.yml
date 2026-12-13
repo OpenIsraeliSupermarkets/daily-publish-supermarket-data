@@ -24,6 +24,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: serving
+      network: host
     container_name: raw-data-api
     ports:
       - "8080:8000"
@@ -59,12 +60,27 @@ services:
       context: .
       dockerfile: Dockerfile
       target: data_processing
+      network: host
     container_name: data-fetcher
     depends_on:
       - mongodb
+    # One-shot runs (CI) keep the defaults. Persist mode on
+    # home-server (deploy.yml, #214) sets restart to
+    # unless-stopped and a 120 s stop grace; a stop exits at once and the next
+    # start resumes where it was (#211).
+    restart: ${DATA_FETCHER_RESTART:-no}
+    stop_grace_period: ${DATA_FETCHER_STOP_GRACE:-60s}
+    # Docker keeps at most 5 x 50 MB of its output (docker logs data-fetcher).
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     environment:
       - MONGODB_URI=mongodb://${MONGO_USERNAME}:${MONGO_PASSWORD}@${MONGO_URL}:${MONGO_PORT}/
       - OPERATION=${OPERATION}
+      # One-shot runs only: main.py refuses WHEN in persist mode (#246)
+      - WHEN=${WHEN:-}
       - KAGGLE_API_TOKEN=${KAGGLE_API_TOKEN}
       - KAGGLE_DATASET_REMOTE_NAME=${KAGGLE_DATASET_REMOTE_NAME}
       - APP_DATA_PATH=app_data
@@ -73,7 +89,8 @@ services:
       - ENABLED_FILE_TYPES=${ENABLED_FILE_TYPES}
       - LOG_LEVEL=${LOG_LEVEL:-WARNING}
       - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
-      - OUTPUT_DESTINATION=mongo
+      # mongo (production, CI) or none: no short-term database, no api_update (#261)
+      - OUTPUT_DESTINATION=${OUTPUT_DESTINATION:-mongo}
       - STOP_DAG_CONDITION=${STOP_DAG_CONDITION}
       - EXEC_FINAL_OPERATIONS_CONDITION=${EXEC_FINAL_OPERATIONS_CONDITION}
       - SECOND_TO_WAIT_AFTER_FINAL_OPERATIONS=${SECOND_TO_WAIT_AFTER_FINAL_OPERATIONS}
@@ -84,6 +101,8 @@ services:
       - NUM_OF_PARSING_PROCESSES=${NUM_OF_PARSING_PROCESSES:-}
       - RE_DOWNLOAD_UNPARSED=${RE_DOWNLOAD_UNPARSED:-false}
       - SCRAPE_FILE_NAME_REGEX=${SCRAPE_FILE_NAME_REGEX:-}
+      # Persist mode (#214): LOG_FILE= turns off the in-container logging.log.
+      - LOG_FILE=${LOG_FILE-logging.log}
     volumes:
       - app_data:/usr/src/app/app_data
     networks:
@@ -102,6 +121,52 @@ services:
         limits:
           cpus: '2'
           memory: ${DATA_FETCHER_MEMORY_LIMIT:-4G}
+
+  # Grafana Alloy (#235): collects host and container metrics and the
+  # data-fetcher's log, and sends them to Grafana Cloud (#213). The Grafana
+  # Cloud settings and the env/host labels come from the environment, which
+  # deploy.yml fills. What it collects also shows on its web page,
+  # http://127.0.0.1:12345 on the machine. Only with --profile monitoring;
+  # started by deploy.yml.
+  alloy:
+    image: grafana/alloy:v1.21.3
+    container_name: alloy
+    hostname: alloy
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --disable-reporting
+    ports:
+      - "127.0.0.1:12345:12345"
+    # The host is small: a hard cap, and a Go soft limit under it.
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    environment:
+      - GOMEMLIMIT=150MiB
+      - GRAFANA_CLOUD_PROMETHEUS_URL=${GRAFANA_CLOUD_PROMETHEUS_URL:-}
+      - GRAFANA_CLOUD_PROMETHEUS_USER=${GRAFANA_CLOUD_PROMETHEUS_USER:-}
+      - GRAFANA_CLOUD_LOKI_URL=${GRAFANA_CLOUD_LOKI_URL:-}
+      - GRAFANA_CLOUD_LOKI_USER=${GRAFANA_CLOUD_LOKI_USER:-}
+      - GRAFANA_CLOUD_API_TOKEN=${GRAFANA_CLOUD_API_TOKEN:-}
+      # Labels on everything sent, so this pipeline stays apart from others
+      # in the same Grafana Cloud stack: env (staging/production), host.
+      - ALLOY_ENV=${ALLOY_ENV:-}
+      - ALLOY_HOST=${ALLOY_HOST:-}
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      # Host counters (node exporter)
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+      # Per-container counters and the data-fetcher's log, through Docker
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/var/lib/docker:ro
 
 volumes:
   mongo-data:

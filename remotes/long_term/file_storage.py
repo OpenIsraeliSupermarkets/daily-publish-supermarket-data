@@ -27,18 +27,19 @@ class DummyFileStorage(LongTermDatabaseUploader):
         self,
         dataset_path,
         dataset_remote_path,
-        when,
+        when=None,
     ):
         """Initialize the dummy file storage.
 
         Args:
             dataset_path (str): Path to the dataset files
-            when (datetime): Timestamp for the dataset
+            when (datetime, optional): Fixed timestamp for new versions
+                (WHEN, for a backfill). None stamps each version when it is
+                uploaded (#216).
             dataset_remote_name (str): Name to use for the local storage directory
         """
         super().__init__(dataset_path, when)
         self.dataset_remote_path = dataset_remote_path
-        self.when = when
 
     def _load_index(self):
         index = None

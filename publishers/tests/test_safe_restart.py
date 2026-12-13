@@ -1,0 +1,233 @@
+"""Each step keeps its own progress; the loop remembers only where it was (#211).
+
+A stop is simulated with ``Killed``, a SystemExit the DAG does not catch, as
+SIGTERM becomes SystemExit in the fetcher (utils/signals.py).
+"""
+
+import datetime
+from unittest.mock import Mock, patch
+
+import pytest
+
+from publishers.dag_simulator import SupermarketDataPublisher
+from utils.dag_state import DagStateFile
+from utils.publish_state import CLEANED, UPLOADED, PublishStateFile
+
+TODAY = datetime.datetime(2026, 12, 6, 10, 0)
+YESTERDAY = TODAY - datetime.timedelta(days=1)
+
+
+class Killed(SystemExit):
+    """Stands in for SIGTERM / SIGKILL."""
+
+
+@pytest.fixture
+def publisher(tmp_path):
+    """A publisher with its own app folder, tz check skipped."""
+    instance = SupermarketDataPublisher(
+        long_term_db_target=Mock(),
+        short_term_db_target=Mock(),
+        app_folder=str(tmp_path / "app_data"),
+    )
+    with patch.object(SupermarketDataPublisher, "_check_tz", lambda self: None):
+        yield instance
+
+
+def _stub_operations(publisher, failing=(), killed_on=None):
+    """Replace the operations with stubs; returns the list of calls."""
+    calls = []
+
+    def execute(operation):
+        calls.append(operation)
+        if operation == killed_on:
+            raise Killed()
+        if operation in failing:
+            raise RuntimeError(f"{operation} broke")
+
+    publisher._execute_single_operation = execute
+    return calls
+
+
+# -- the loop: resume a cut DAG ----------------------------------------------
+
+
+def test_cut_dag_resumes_at_the_cut_operation(publisher):
+    _stub_operations(publisher, killed_on="converting")
+    with pytest.raises(Killed):
+        publisher._execute_operations("scraping,converting,api_update")
+
+    calls = _stub_operations(publisher)
+    publisher._execute_operations("scraping,converting,api_update")
+
+    assert calls == ["converting", "api_update"]
+
+
+def test_finished_dag_runs_in_full_next_time(publisher):
+    _stub_operations(publisher)
+    publisher._execute_operations("scraping,converting")
+
+    calls = _stub_operations(publisher)
+    publisher._execute_operations("scraping,converting")
+
+    assert calls == ["scraping", "converting"]
+
+
+def test_failed_operation_counts_as_ended(publisher):
+    _stub_operations(publisher, failing={"scraping"}, killed_on="converting")
+    with pytest.raises(Killed):
+        publisher._execute_operations("scraping,converting")
+
+    calls = _stub_operations(publisher)
+    publisher._execute_operations("scraping,converting")
+
+    assert calls == ["converting"]
+
+
+def test_a_different_dag_is_not_resumed(publisher):
+    _stub_operations(publisher, killed_on="converting")
+    with pytest.raises(Killed):
+        publisher._execute_operations("scraping,converting")
+
+    calls = _stub_operations(publisher)
+    publisher._execute_operations("scraping,converting,api_update")
+
+    assert calls == ["scraping", "converting", "api_update"]
+
+
+def test_cut_final_operations_run_first_on_start(publisher):
+    _stub_operations(publisher, killed_on="clean_all_source_data")
+    with pytest.raises(Killed):
+        publisher._execute_operations("publishing,clean_all_source_data")
+
+    calls = _stub_operations(publisher)
+    publisher._now = lambda: TODAY
+    # The loop's first wait ends the test.
+    with patch("publishers.dag_simulator.time.sleep", side_effect=Killed()):
+        with pytest.raises(Killed):
+            publisher.run(
+                operations="scraping,converting",
+                final_operations="publishing,clean_all_source_data",
+                should_execute_final_operations="EOD",
+                should_stop_dag="NEVER",
+            )
+
+    assert calls == ["clean_all_source_data", "scraping", "converting"]
+
+
+# -- the loop: the day of the last publish -------------------------------------
+
+
+def _set_now(publisher, when):
+    publisher._now = lambda: when
+
+
+def test_restart_after_midnight_publishes(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
+    _set_now(publisher, TODAY)
+
+    assert publisher._should_execute_final_operations("EOD")
+
+
+def test_published_today_does_not_publish_again(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(TODAY.date())
+    _set_now(publisher, TODAY)
+
+    assert not publisher._should_execute_final_operations("EOD")
+
+
+def test_fresh_install_waits_for_midnight(publisher):
+    _set_now(publisher, TODAY)
+    publisher.last_execution_time = TODAY
+
+    assert not publisher._should_execute_final_operations("EOD")
+
+
+def test_failed_final_operations_leave_the_day_unrecorded(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
+    _stub_operations(publisher, failing={"publishing"})
+    _set_now(publisher, TODAY)
+
+    publisher._execute_final_operations("publishing,clean_all_source_data")
+
+    assert DagStateFile(publisher.app_folder).final_day() == YESTERDAY.date()
+    assert publisher._should_execute_final_operations("EOD")
+
+
+def test_finished_final_operations_record_the_day(publisher):
+    _stub_operations(publisher)
+    _set_now(publisher, TODAY)
+
+    publisher._execute_final_operations("publishing,clean_all_source_data")
+
+    assert DagStateFile(publisher.app_folder).final_day() == TODAY.date()
+
+
+def test_clean_is_skipped_after_a_failed_publish(publisher):
+    calls = _stub_operations(publisher, failing={"publishing"})
+
+    failed = publisher._execute_operations("publishing,clean_all_source_data")
+
+    assert failed == ["publishing"]
+    assert calls == ["publishing"]
+
+
+# -- the publishing step: its own progress -------------------------------------
+
+
+@pytest.fixture
+def publish(publisher):
+    """The real publishing step, with the upload and the clean stubbed."""
+    publisher._upload_to_kaggle = Mock()
+    publisher._clean_all_source_data = Mock()
+    return publisher
+
+
+def test_publish_uploads_then_cleans(publish):
+    publish._upload_and_clean()
+
+    publish._upload_to_kaggle.assert_called_once()
+    publish._clean_all_source_data.assert_called_once()
+    assert PublishStateFile(publish.app_folder).status() == CLEANED
+
+
+def test_failed_upload_keeps_the_source_data(publish):
+    publish._upload_to_kaggle.side_effect = ValueError("kaggle is down")
+
+    with pytest.raises(ValueError):
+        publish._upload_and_clean()
+
+    publish._clean_all_source_data.assert_not_called()
+    assert PublishStateFile(publish.app_folder).status() is None
+
+
+def test_publish_cut_before_clean_only_cleans_next_time(publish):
+    publish._clean_all_source_data.side_effect = Killed()
+    with pytest.raises(Killed):
+        publish._upload_and_clean()
+    assert PublishStateFile(publish.app_folder).status() == UPLOADED
+
+    publish._upload_to_kaggle.reset_mock()
+    publish._clean_all_source_data.side_effect = None
+    publish._upload_and_clean()
+
+    publish._upload_to_kaggle.assert_not_called()
+    assert PublishStateFile(publish.app_folder).status() == CLEANED
+
+
+def test_publish_cut_during_upload_uploads_again(publish):
+    publish._upload_to_kaggle.side_effect = Killed()
+    with pytest.raises(Killed):
+        publish._upload_and_clean()
+
+    publish._upload_to_kaggle.side_effect = None
+    publish._upload_and_clean()
+
+    assert publish._upload_to_kaggle.call_count == 2
+    assert PublishStateFile(publish.app_folder).status() == CLEANED
+
+
+def test_next_days_publish_uploads_again(publish):
+    publish._upload_and_clean()
+    publish._upload_and_clean()
+
+    assert publish._upload_to_kaggle.call_count == 2

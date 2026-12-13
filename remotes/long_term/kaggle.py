@@ -39,7 +39,7 @@ class KaggleUploader(LongTermDatabaseUploader):
     def __init__(
         self,
         dataset_remote_name,
-        when,
+        when=None,
         dataset_path=None,
         retry_attempts=6,
         retry_base_delay=30.0,
@@ -49,7 +49,9 @@ class KaggleUploader(LongTermDatabaseUploader):
 
         Args:
             dataset_remote_name (str): Full Kaggle dataset handle (e.g. 'username/dataset-name')
-            when (datetime): Timestamp for the dataset
+            when (datetime, optional): Fixed timestamp for new versions
+                (WHEN, for a backfill). None stamps each version when it is
+                uploaded (#216).
             dataset_path (str, optional): Local path for staging files.
                 Defaults to the dataset name part of the handle.
             retry_attempts (int, optional): Attempts per Kaggle call when it
@@ -63,7 +65,6 @@ class KaggleUploader(LongTermDatabaseUploader):
             dataset_path = dataset_remote_name.split("/")[-1]
         super().__init__(dataset_path, when)
         self.dataset_remote_name = dataset_remote_name
-        self.when = when
         self.retry_attempts = retry_attempts
         self.retry_base_delay = retry_base_delay
         self.retry_max_delay = retry_max_delay

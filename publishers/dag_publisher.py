@@ -5,6 +5,7 @@ This module provides a class that supports running a sequence of operations.
 
 import os
 from utils import Logger, HeartbeatManager
+from utils.dag_state import DagStateFile
 
 from publishers.base_publisher import BaseSupermarketDataPublisher
 
@@ -23,6 +24,8 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
         heartbeat_path = os.path.join(self.app_folder, "heartbeat.json")
         self.heartbeat = HeartbeatManager(heartbeat_path)
         self.heartbeat.reset()
+        # Which operation of which DAG the loop was in, across restarts (#211).
+        self.dag_state = DagStateFile(self.app_folder)
 
     def _execute_single_operation(self, operation):
         """
@@ -45,10 +48,6 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
             self._update_api_database()
         elif operation == "reload_complete_api":
             self._update_api_database(reset_cache=True)
-        elif operation == "upload_compose":
-            self._upload_and_clean(compose=True)
-        elif operation == "upload_no_compose":
-            self._upload_and_clean(compose=False)
         elif operation == "clean_all_source_data":
             self._clean_all_source_data()
         else:
@@ -57,6 +56,9 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
     def run(self, operations):
         """
         Run the specified operations in sequence.
+
+        If this DAG was cut (a stop or a crash) it starts at the operation
+        that was cut; that operation resumes from its own progress (#211).
 
         Args:
             operations: Comma-separated string of operations to execute
@@ -69,8 +71,25 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
         self._check_tz()
         failed = []
 
-        for operation in operations.split(","):
+        operations_left = self.dag_state.operations_left(operations)
+        if len(operations_left) < len(operations.split(",")):
+            Logger.info(
+                "DAG %s was cut; resuming at the operation=%s",
+                operations,
+                operations_left[0],
+            )
+
+        for operation in operations_left:
             Logger.info(f"DAG is {operations} starting the operation=%s", operation)
+
+            # Never clean the source data after a failed publish (#211).
+            if operation == "clean_all_source_data" and "publishing" in failed:
+                Logger.error(
+                    "Skipping clean_all_source_data: the publish failed, so the "
+                    "data is kept for the next try"
+                )
+                self.dag_state.operation_ended(operations, operation)
+                continue
 
             # Mark operation as started in heartbeat
             self.heartbeat.start_operation(operation)
@@ -93,6 +112,9 @@ class SupermarketDataPublisherInterface(BaseSupermarketDataPublisher):
                 )
                 Logger.error(f"Operation {operation} failed: {e}")
                 failed.append(operation)
+
+            # Record that the operation ended, so a restart goes on after it.
+            self.dag_state.operation_ended(operations, operation)
 
         if failed:
             Logger.error(

@@ -1,15 +1,17 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
-
 name: Production | Clean ALL
 
-on: 
+# Deletes the dumps and all source data on home-server
+# (clean_dump_files,clean_all_source_data).
+#
+# The fetcher runs there all the time (persist mode, #214), so this goes
+# through the deploy workflow (deploy.yml): stop the fetcher, run the clean once, and start
+# the fetcher again on the same release. Never at the same time as a deploy.
+on:
   workflow_dispatch:
-    
+
 jobs:
-  call-workflow:
-    uses: OpenIsraeliSupermarkets/daily-publish-supermarket-data/.github/workflows/template.yml@main
+  clean:
+    uses: ./.github/workflows/deploy.yml
     with:
-      kaggle_dataset_remote_name: "erlichsefi/israeli-supermarkets-2024"
-      operation: "clean_dump_files,clean_all_source_data"
+      action: clean
     secrets: inherit
