@@ -198,9 +198,12 @@ def current_job_panel(panel_id, y):
         "title": "Current job",
         "description": (
             "Each shape is one run of an operation, colored by its task "
-            "(scrape, parser, publish, clean, mongo). It starts at the run's "
-            "start time and rises to how long the run took; the run going now "
-            "keeps growing at the right edge."
+            "(scrape, parser, publish, mongo, dump-clean: the downloaded files "
+            "after every round, full-clean: everything the day made, after "
+            "the publish). It starts at the run's start time and rises to how "
+            "long the run took; the run going now keeps growing at the right "
+            "edge. A red mark is a deploy, with its version; a gray mark is a "
+            "restart of the same version."
         ),
         "datasource": LOKI,
         "gridPos": {"x": 0, "y": y, "w": 24, "h": 9},
@@ -279,6 +282,32 @@ def current_job_panel(panel_id, y):
     }
 
 
+def fetcher_start_annotations(panel_ids):
+    """Marks on the given panels where the fetcher started: red for a deploy
+    of a new version, gray for a restart of the same one. Hover shows the
+    version."""
+    marks = []
+    for kind, color, text in (
+        ("Deploy", "red", "Deployed {{version}} (was {{previous}})"),
+        ("Restart", "gray", "Restarted {{version}}"),
+    ):
+        marks.append(
+            {
+                "name": f"{kind}s",
+                "datasource": LOKI,
+                "enable": True,
+                "hide": False,
+                "iconColor": color,
+                "expr": m.FETCHER_START_QUERY.replace("KIND", kind),
+                "titleFormat": kind,
+                "textFormat": text,
+                "tagKeys": "version",
+                "filter": {"exclude": False, "ids": list(panel_ids)},
+            }
+        )
+    return marks
+
+
 def health_panels(first_id, y):
     """A row, our alerts' state, then one graph per DASHBOARD_PANELS entry."""
     panels = [
@@ -339,8 +368,9 @@ def make_room(panels, at_y, height):
 
 
 def dashboard_body():
-    """dashboard.json, with "Current job" under its top row of numbers and the
-    fetcher's health panels just above its Machine row."""
+    """dashboard.json, with "Current job" under its top row of numbers, its
+    deploy and restart marks, and the fetcher's health panels just above its
+    Machine row."""
     dashboard = json.loads(DASHBOARD_BASE.read_text(encoding="utf-8"))
     panels = dashboard["panels"]
 
@@ -357,6 +387,11 @@ def dashboard_body():
     panels.extend(health)
 
     dashboard["panels"] = sorted(panels, key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
+
+    # 3. Deploy and restart marks on "Current job".
+    annotations = dashboard.setdefault("annotations", {}).setdefault("list", [])
+    annotations.extend(fetcher_start_annotations([current_job["id"]]))
+
     dashboard["uid"] = m.DASHBOARD_UID
     dashboard["title"] = m.DASHBOARD_TITLE
     return {

@@ -156,11 +156,19 @@ CURRENT_JOB_QUERY = (
     " | regexp `task=(?P<task>\\S+) started_at=(?P<started_at>\\S+)"
     " duration_seconds=(?P<duration_seconds>[0-9.]+)`"
 )
+# The fetcher's start lines (utils/heartbeat.py log_fetcher_start), drawn as
+# marks on "Current job": a deploy of a new version, or a restart of the same.
+FETCHER_START_QUERY = (
+    '{pipeline="daily-publish", env="$env", host=~"$host", container="data-fetcher"}'
+    ' |= "Heartbeat: Fetcher started kind=KIND "'
+    " | regexp `version=(?P<version>\\S+) previous=(?P<previous>\\S+)`"
+)
 TASK_COLORS = {
     "scrape": "blue",
     "parser": "purple",
     "publish": "green",
-    "clean": "orange",
+    "dump-clean": "orange",
+    "full-clean": "red",
     "mongo": "yellow",
 }
 

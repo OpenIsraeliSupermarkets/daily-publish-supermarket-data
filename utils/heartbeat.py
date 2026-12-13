@@ -25,21 +25,27 @@ HEALTH_METRICS_FILE = "fetcher_health.prom"
 # The monitor writes every 60 s; a status file older than this means it
 # stopped. Shared by healthcheck.py and the system test's fetcher_published.py (#204).
 HEALTH_STATUS_MAX_AGE_SECONDS = 300
+# The version the fetcher last started with, so a start can tell a deploy (a
+# new version) from a restart of the same one. Read by log_fetcher_start.
+FETCHER_VERSION_FILE = "fetcher_version.txt"
 # The task each operation belongs to, for the dashboard's "Current job" chart
 # (observability/grafana/monitoring.py). Others keep their own name.
 OPERATION_TASKS = {
     "scraping": "scrape",
     "converting": "parser",
     "publishing": "publish",
-    "clean_dump_files": "clean",
-    "clean_all_source_data": "clean",
+    # Two different cleans, so two names: the dump clean after every round
+    # deletes the downloaded files; the full clean after the day's publish
+    # deletes everything the day made.
+    "clean_dump_files": "dump-clean",
+    "clean_all_source_data": "full-clean",
     "api_update": "mongo",
     "reload_complete_api": "mongo",
 }
 
 
 def operation_task(operation: str) -> str:
-    """The task an operation belongs to: scrape, parser, publish, clean, ..."""
+    """The task an operation belongs to: scrape, parser, publish, dump-clean, ..."""
     return OPERATION_TASKS.get(operation, operation)
 
 
@@ -249,6 +255,32 @@ class HeartbeatManager:
         data = self._read_heartbeat()
         data["last_update"] = datetime.now().isoformat()
         self._write_heartbeat(data)
+
+    def log_fetcher_start(self, version: str) -> str:
+        """Log the fetcher's start with its version, for the deploy marks on
+        the dashboard's "Current job" (observability/grafana/monitoring.py).
+        kind is Deploy when the version differs from the last start's, Restart
+        when it is the same. Returns the kind."""
+        path = os.path.join(os.path.dirname(self.heartbeat_path), FETCHER_VERSION_FILE)
+        previous = None
+        try:
+            with open(path, encoding="utf-8") as f:
+                previous = f.read().strip() or None
+        except OSError:
+            pass
+        kind = "Restart" if previous == version else "Deploy"
+        Logger.info(
+            f"Heartbeat: Fetcher started kind={kind} version={version} "
+            f"previous={previous or 'none'}"
+        )
+        tmp_path = path + ".tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(version)
+            os.replace(tmp_path, path)
+        except Exception as e:
+            Logger.error(f"Error writing the fetcher version file: {e}")
+        return kind
 
     def start_health_monitor(self) -> Optional["HealthMonitor"]:
         """Start the health monitor thread for this heartbeat (#192). Settings
