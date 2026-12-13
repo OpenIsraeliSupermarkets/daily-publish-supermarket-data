@@ -115,12 +115,17 @@ for line in open("/tmp/alloy_metrics.txt"):
         failed += value
     elif name == "prometheus_remote_storage_samples_retried_total":
         retried += value
+    elif name == "loki_write_sent_entries_total":
+        loki_ok += value
     elif name == "loki_write_request_duration_seconds_count":
-        code = re.search(r'status_code="(\d+)"', labels)
-        code = code.group(1) if code else "?"
+        # Only a 4xx or 5xx answer is a refusal. A request with no status
+        # label tells us nothing (the first deploy to home-server failed
+        # on one while its logs were reaching Grafana).
+        code = re.search(r'status(?:_code)?="(\d+)"', labels)
+        code = code.group(1) if code else ""
         if code.startswith("2"):
             loki_ok += value
-        elif value > 0:
+        elif code[:1] in ("4", "5") and value > 0:
             loki_bad += value
             loki_bad_codes.add(code)
 metrics = "bad" if failed > 0 else ("ok" if sent > retried and sent > 0 else "wait")
