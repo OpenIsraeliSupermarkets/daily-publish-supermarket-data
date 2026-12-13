@@ -74,7 +74,7 @@ API_OPERATIONS = ("api_update", "reload_complete_api")
 def loop_operations_from_env():
     """The steps of each persist-mode cycle.
 
-    With OUTPUT_DESTINATION=none there is no short-term database (staging,
+    With OUTPUT_DESTINATION=none there is no short-term database (production,
     #261), so the cycle skips api_update and only feeds the Kaggle publish.
     """
     if os.environ.get("OUTPUT_DESTINATION", "mongo") == "none":

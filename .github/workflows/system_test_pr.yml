@@ -37,19 +37,15 @@ jobs:
           echo "ENABLED_SCRAPERS=${{ secrets.ENABLED_SCRAPERS }}" >> $GITHUB_ENV
           echo "ENABLED_FILE_TYPES=${{ secrets.ENABLED_FILE_TYPES }}" >> $GITHUB_ENV
           echo "LIMIT=${{ secrets.LIMIT }}" >> $GITHUB_ENV
-          # Own folders, never prod's app_data/mongo_data, which use the same
-          # runner.workspace on a prod runner; local_test.sh empties them (#203)
+          # Its own folder, never prod's app_data, which uses the same
+          # runner.workspace on a prod runner; local_test.sh empties it (#203)
           echo "APP_DATA_PATH=${{ runner.workspace }}/system_test_app_data" >> $GITHUB_ENV
-          echo "MONGO_DATA_PATH=${{ runner.workspace }}/system_test_mongo_data" >> $GITHUB_ENV
           echo "MONGO_URL=${{ secrets.MONGO_URL }}" >> $GITHUB_ENV
           echo "MONGO_PORT=${{ secrets.MONGO_PORT }}" >> $GITHUB_ENV
           echo "MONGODB_URI=${{ secrets.MONGODB_URI }}" >> $GITHUB_ENV
           echo "KAGGLE_API_TOKEN=${{ secrets.KAGGLE_API_TOKEN }}" >> $GITHUB_ENV
           echo "MONGO_USERNAME=${{ secrets.MONGO_USERNAME }}" >> $GITHUB_ENV
           echo "MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}" >> $GITHUB_ENV
-          echo "API_TOKEN=${{ secrets.API_TOKEN }}" >> $GITHUB_ENV
-          echo "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" >> $GITHUB_ENV
-          echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> $GITHUB_ENV
           echo "KAGGLE_DATASET_REMOTE_NAME=erlichsefi/test-super-dataset-2" >> $GITHUB_ENV
           echo "TZ=Asia/Jerusalem" >> $GITHUB_ENV
           # No DISCORD_WEBHOOK_URL: test errors must not post to the prod Discord channel (#169).

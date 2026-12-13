@@ -1,4 +1,6 @@
-# 204: `/service_health` serves the fetcher's health, and the system test waits on it
+# 204: `/service_health` serves the fetcher's health, and the system test waits on it (partly superseded)
+
+**Superseded in part (Sefi, 2026-12-13):** this repo only publishes, so the API and its `/service_health` are gone. The system test now reads the same report (`HealthMonitor.read_report`) from inside the data-fetcher container (`docker exec data-fetcher python system_tests/fetcher_published.py`). The rest of this record is kept as history.
 
 **Context.** In persistent mode `local_test.sh` slept a fixed 120 s before
 checking that the loop had published and cleaned up. When publishing took

@@ -2,7 +2,7 @@
 Supermarket publisher
 ========================
 
-This repository defines cron jobs that run every day to scrape Israeli supermarket data, process it, and publish it to long term and short term data storage
+This repository only publishes: it scrapes Israeli supermarket data, processes it, and publishes it to the Kaggle dataset (long term). It can also push it to a short-term store (MongoDB, Kafka or files) when `OUTPUT_DESTINATION` says so. Production publishes to Kaggle only (`OUTPUT_DESTINATION=none`) and runs no API and no MongoDB.
 
 The code is used from:
 - Fetch the data from all supermarkets (every X hours)
@@ -18,7 +18,7 @@ The code is used from:
 
 ## Docker Build Targets
 
-The Dockerfile provides four different build targets for different use cases:
+The Dockerfile provides three different build targets for different use cases:
 
 ### 1. **dev** (Development)
 Development environment with all dependencies including dev tools.
@@ -61,20 +61,6 @@ skips the write, and the next run starts that CSV from row 0. Consumers
 (e.g. the data-playground pipeline) must therefore tolerate re-sent records of
 any size: upsert by key, don't append, and don't assume each record arrives
 once.
-
-### 4. **serving** (API Server)
-FastAPI server that provides REST API access to the scraped raw data.
-
-**Endpoints:**
-- `GET /list_chains` - List all available supermarket chains
-- `GET /list_file_types` - List all available file types (Prices, Promos, Stores)
-- `GET /list_scraped_files` - List scraped files with filters
-- `GET /raw/file_content` - Get raw file content with pagination
-- `GET /service_health` - API service health check
-- `GET /short_term_health` - MongoDB health status
-- `GET /long_term_health` - Kaggle dataset health status
-
-See the [API Docker Example](#api-example) below for usage.
 
 ---
 
@@ -152,51 +138,6 @@ docker run --rm \
 
 ---
 
-### <a name="api-example"></a>API Server Example
-
-```bash
-docker run -d \
-  --name supermarket-api \
-  -p 8000:8000 \  # Expose API on port 8000
-  -e MONGODB_URI="mongodb://user:password@mongodb:27017/" \  # MongoDB connection string where scraped data is stored
-  -e KAGGLE_API_TOKEN="your_kaggle_api_token" \  # Kaggle API token from https://www.kaggle.com/settings (API section)
-  -e KAGGLE_DATASET_REMOTE_NAME="username/dataset-name" \  # Kaggle dataset to serve (format: username/dataset-name)
-  -e SUPABASE_URL="https://your-project.supabase.co" \  # Supabase URL for authentication
-  -e SUPABASE_KEY="your_supabase_key" \  # Supabase anonymous key for token validation
-  -e LOG_LEVEL="WARNING" \  # Logging level (options: DEBUG, INFO, WARNING, ERROR)
-  supermarket-api
-```
-
-**Access the API:**
-
-After starting the container, the API will be available at:
-- **API Base:** `http://localhost:8000`
-- **Interactive Docs:** `http://localhost:8000/docs` (Swagger UI)
-- **OpenAPI Schema:** `http://localhost:8000/openapi.json`
-
-**Example API calls:**
-
-```bash
-# Get authentication token (from Supabase)
-TOKEN="your_jwt_token"
-
-# List all available chains
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/list_chains
-
-# List scraped files for a specific chain
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:8000/list_scraped_files?chain=shufersal&only_latest=true"
-
-# Get file content
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:8000/raw/file_content?chain=shufersal&file=PriceFull7290027600007-001-202410010000.xml"
-
-# Check service health
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/service_health
-```
-
----
-
 ## Development Setup
 
 Testing:
@@ -209,23 +150,16 @@ Testing:
 ## Environment Variables Reference
 
 ### Required for Data Processing
-- `MONGODB_URI` - MongoDB connection string
 - `KAGGLE_API_TOKEN` - Kaggle API token (from https://www.kaggle.com/settings, API section)
 - `KAGGLE_DATASET_REMOTE_NAME` - Target Kaggle dataset (format: `username/dataset-name`)
 - `APP_DATA_PATH` - Application data directory
-
-### Required for API
-- `MONGODB_URI` - MongoDB connection string
-- `KAGGLE_API_TOKEN` - Kaggle API token (from https://www.kaggle.com/settings, API section)
-- `KAGGLE_DATASET_REMOTE_NAME` - Kaggle dataset to serve (format: `username/dataset-name`)
-- `SUPABASE_URL` - Supabase project URL
-- `SUPABASE_KEY` - Supabase anonymous key
+- `MONGODB_URI` - MongoDB connection string, only with `OUTPUT_DESTINATION=mongo`
 
 ### Optional Configuration
 - `NUM_OF_PROCESSES` - Parallel processes (default: 5); see [memory controls](#memory-controls)
 - `ENABLED_SCRAPERS` - Filter specific scrapers (comma-separated)
 - `ENABLED_FILE_TYPES` - Filter file types (comma-separated)
-- `OUTPUT_DESTINATION` - Storage target: mongo/kafka/file (default: mongo). `none` = no short-term database: the persist cycle skips `api_update` and needs no Mongo (staging, #261); an `OPERATION` with `api_update`/`reload_complete_api` is refused
+- `OUTPUT_DESTINATION` - Short-term storage target: mongo/kafka/file/none (default in the code: mongo; in docker-compose.yml: none). `none` = no short-term database: publish to Kaggle only, the persist cycle skips `api_update` and needs no Mongo (production, #261); an `OPERATION` with `api_update`/`reload_complete_api` is refused. docker-compose.yml has no MongoDB service; docker-compose.ci.yml adds one for the system test
 - `LOG_LEVEL` - Logging level (default: WARNING)
 - `LIMIT` - Limit number of files to process
 - `RE_DOWNLOAD_UNPARSED` - Before scraping, ask the scraper to re-download files it downloaded that the parser never parsed (default: false). A file that keeps failing to parse is re-downloaded on every run. Set in production with the repository variable of the same name.

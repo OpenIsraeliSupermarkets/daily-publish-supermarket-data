@@ -33,7 +33,3 @@ CMD python system_tests/main.py && python -m pytest .
 FROM base as data_processing
 # exec form, so python is PID 1 and receives SIGTERM from docker stop (#108)
 CMD ["python", "main.py"]
-
-# Serving: api.py
-FROM base as serving
-CMD uvicorn api:app --host 0.0.0.0 --port 8000 --proxy-headers

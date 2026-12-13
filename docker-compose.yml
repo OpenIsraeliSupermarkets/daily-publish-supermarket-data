@@ -1,59 +1,4 @@
 services:
-  mongodb:
-    image: mongo:latest
-    container_name: raw-data-mongodb
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo-data:/data/db
-    networks:
-      - mongo-network
-    environment:
-      - MONGO_INITDB_ROOT_USERNAME=${MONGO_USERNAME}
-      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_PASSWORD}
-    restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          cpus: '3'
-          memory: 4G
-
-  api:
-    image: erlichsefi/raw-data-api:${IMAGE_TAG:-latest}
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: serving
-      network: host
-    container_name: raw-data-api
-    ports:
-      - "8080:8000"
-    depends_on:
-      - mongodb
-    environment:
-      - MONGODB_URI=mongodb://${MONGO_USERNAME}:${MONGO_PASSWORD}@${MONGO_URL}:${MONGO_PORT}/
-      - SUPABASE_KEY=${SUPABASE_KEY}
-      - SUPABASE_URL=${SUPABASE_URL}
-      - KAGGLE_API_TOKEN=${KAGGLE_API_TOKEN}
-      - KAGGLE_DATASET_REMOTE_NAME=${KAGGLE_DATASET_REMOTE_NAME}
-      - APP_DATA_PATH=app_data
-      - ENABLED_SCRAPERS=${ENABLED_SCRAPERS}
-      - ENABLED_FILE_TYPES=${ENABLED_FILE_TYPES}
-      - LOG_LEVEL=${LOG_LEVEL:-WARNING}
-      - API_TOKEN=${API_TOKEN}
-    # Read-only, for the fetcher's health files in /service_health (#204)
-    volumes:
-      - app_data:/usr/src/app/app_data:ro
-    networks:
-      - mongo-network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "response=$$(curl -s -X GET http://localhost:8000/service_health -H 'accept: application/json') && echo \"$$response\" | grep -q '\"status\":\"healthy\"'"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
-
   data_processor:
     image: erlichsefi/data-fetcher:${IMAGE_TAG:-latest}
     build:
@@ -62,8 +7,6 @@ services:
       target: data_processing
       network: host
     container_name: data-fetcher
-    depends_on:
-      - mongodb
     # One-shot runs (CI) keep the defaults. Persist mode on
     # home-server (deploy.yml, #214) sets restart to
     # unless-stopped and a 120 s stop grace; a stop exits at once and the next
@@ -77,7 +20,9 @@ services:
         max-size: "50m"
         max-file: "5"
     environment:
-      - MONGODB_URI=mongodb://${MONGO_USERNAME}:${MONGO_PASSWORD}@${MONGO_URL}:${MONGO_PORT}/
+      # Only used when OUTPUT_DESTINATION=mongo; the Mongo itself is not part
+      # of this compose (docker-compose.ci.yml adds one for the tests).
+      - MONGODB_URI=mongodb://${MONGO_USERNAME:-}:${MONGO_PASSWORD:-}@${MONGO_URL:-}:${MONGO_PORT:-}/
       - OPERATION=${OPERATION}
       # One-shot runs only: main.py refuses WHEN in persist mode (#246)
       - WHEN=${WHEN:-}
@@ -89,8 +34,9 @@ services:
       - ENABLED_FILE_TYPES=${ENABLED_FILE_TYPES}
       - LOG_LEVEL=${LOG_LEVEL:-WARNING}
       - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
-      # mongo (production, CI) or none: no short-term database, no api_update (#261)
-      - OUTPUT_DESTINATION=${OUTPUT_DESTINATION:-mongo}
+      # none (production): publish to Kaggle only, no short-term database, no
+      # api_update (#261). mongo (CI), kafka or file also publish there.
+      - OUTPUT_DESTINATION=${OUTPUT_DESTINATION:-none}
       - STOP_DAG_CONDITION=${STOP_DAG_CONDITION}
       - EXEC_FINAL_OPERATIONS_CONDITION=${EXEC_FINAL_OPERATIONS_CONDITION}
       - SECOND_TO_WAIT_AFTER_FINAL_OPERATIONS=${SECOND_TO_WAIT_AFTER_FINAL_OPERATIONS}
@@ -155,7 +101,7 @@ services:
       - GRAFANA_CLOUD_LOKI_USER=${GRAFANA_CLOUD_LOKI_USER:-}
       - GRAFANA_CLOUD_API_TOKEN=${GRAFANA_CLOUD_API_TOKEN:-}
       # Labels on everything sent, so this pipeline stays apart from others
-      # in the same Grafana Cloud stack: env (staging/production), host.
+      # in the same Grafana Cloud stack: env (production), host.
       - ALLOY_ENV=${ALLOY_ENV:-}
       - ALLOY_HOST=${ALLOY_HOST:-}
     volumes:
@@ -169,12 +115,6 @@ services:
       - /var/lib/docker:/var/lib/docker:ro
 
 volumes:
-  mongo-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: "${MONGO_DATA_PATH}"
   app_data:
     driver: local
     driver_opts:
@@ -182,6 +122,8 @@ volumes:
       o: bind 
       device: "${APP_DATA_PATH}"
 
+# The name stays mongo-network: the system test joins it by name to reach the
+# test Mongo (system_tests.sh).
 networks:
   mongo-network:
     driver: bridge

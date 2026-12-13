@@ -169,7 +169,7 @@ def test_a_bad_stall_minutes_value_is_refused(monkeypatch, value):
         stall_exit_minutes_from_env()
 
 
-# The report served by the API's /service_health (#204)
+# The report healthcheck.py and the system test read (#204)
 
 
 def _monitor_status(app_data, healthy=True, message="Healthy", age_seconds=0):
