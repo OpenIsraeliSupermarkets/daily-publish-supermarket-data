@@ -1,0 +1,86 @@
+"""Tests for the data-fetcher's Grafana alerts and dashboard."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from scripts import apply_grafana
+
+m = apply_grafana.m
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def dry_run(monkeypatch):
+    """Never call Grafana: every write is printed instead."""
+    monkeypatch.setattr(apply_grafana, "DRY_RUN", True)
+
+
+def test_each_alert_has_its_own_uid():
+    uids = [alert["uid"] for alert in m.ALERTS]
+    assert len(uids) == len(set(uids))
+    assert "daily-publish-no-publish" in uids
+    assert "daily-publish-operation-failed" in uids
+
+
+def test_every_query_reads_production_only():
+    """Every rule and panel selects the daily publish in production, so a
+    system test's metrics (env="system-test") never fire an alert."""
+    queries = [alert["query"] for alert in m.ALERTS]
+    queries += [panel["query"] for panel in m.DASHBOARD_PANELS]
+    for query in queries:
+        for selector in re.findall(r"\{([^}]*)\}", query):
+            if "=" in selector:
+                assert 'pipeline="daily-publish",env="production"' in selector, query
+
+
+def test_the_metrics_the_alerts_read_are_written():
+    """The fetcher writes every fetcher_* metric the alerts read
+    (utils/heartbeat.py), and Alloy keeps them (observability/config.alloy)."""
+    code = (REPO / "utils" / "heartbeat.py").read_text()
+    used = set()
+    for query in [a["query"] for a in m.ALERTS] + [
+        p["query"] for p in m.DASHBOARD_PANELS
+    ]:
+        used.update(re.findall(r"\bfetcher_[a-z_]+", query))
+    assert used, "no fetcher_* metric in the alerts"
+    for metric in used:
+        assert f"{metric} " in code or f"{metric}{{" in code, metric
+    alloy = (REPO / "observability" / "config.alloy").read_text()
+    assert "fetcher_.+" in alloy
+    assert '"textfile"' in alloy
+
+
+def test_a_silent_machine_and_a_missing_health_report_fire():
+    """No data on these two means nothing reports, which must fire."""
+    by_uid = {alert["uid"]: alert for alert in m.ALERTS}
+    assert by_uid["daily-publish-silent"]["no_data_fires"]
+    assert by_uid["daily-publish-health-missing"]["no_data_fires"]
+
+
+def test_rule_body_shape():
+    """Query A, then threshold C on it, in our own folder and group."""
+    body = apply_grafana.rule_body(m.ALERTS[4], "prom")
+    assert body["uid"] == "daily-publish-no-publish"
+    assert body["folderUID"] == m.FOLDER_UID
+    assert body["ruleGroup"] == m.RULE_GROUP
+    assert body["condition"] == "C"
+    assert body["noDataState"] == "OK"
+    assert body["data"][0]["datasourceUid"] == "prom"
+    assert body["data"][0]["model"]["instant"] is True
+    threshold = body["data"][1]["model"]["conditions"][0]["evaluator"]
+    assert threshold == {"type": "gt", "params": [26 * 3600]}
+
+
+def test_dry_run_sends_nothing_and_leaves_notifications_alone(capsys):
+    """A dry run prints the folder, the rule group and the dashboard, and
+    never touches contact points or notification policies."""
+    apply_grafana.main()
+    printed = capsys.readouterr().out
+    assert "/api/v1/provisioning/policies" not in printed
+    assert "contact-points" not in printed
+    assert f"rule-groups/{m.RULE_GROUP}" in printed
+    assert "Grafana is up to date." in printed
+    json.loads(json.dumps(apply_grafana.dashboard_body("prom")))

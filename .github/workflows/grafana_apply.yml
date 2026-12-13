@@ -1,0 +1,54 @@
+name: Grafana | data-fetcher alerts
+
+# Pushes the data-fetcher's alert rules and dashboard to Grafana Cloud:
+# observability/grafana/monitoring.py, applied by scripts/apply_grafana.py.
+# On a PR it only does a dry run: it prints what it would send and needs no
+# secrets. After each successful release (so the new Alloy and fetcher are
+# already deployed), or by hand, it applies.
+# Needs the repository secrets GRAFANA_URL (https://<stack>.grafana.net) and
+# GRAFANA_API_TOKEN (a service-account token with the Editor role). Without
+# them it warns and skips. See docs/decisions/fetcher-health-alerts.md.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - observability/grafana/**
+      - scripts/apply_grafana.py
+      - .github/workflows/grafana_apply.yml
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Step 1: on a PR, print what would be sent. Nothing reaches Grafana.
+      - name: Dry run
+        if: github.event_name == 'pull_request'
+        env:
+          DRY_RUN: "1"
+        run: python3 scripts/apply_grafana.py
+
+      # Step 2: after a release or by hand, push the folder, the rules and
+      # the dashboard.
+      - name: Apply
+        if: github.event_name != 'pull_request'
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_API_TOKEN: ${{ secrets.GRAFANA_API_TOKEN }}
+        run: |
+          if [ -z "$GRAFANA_URL" ] || [ -z "$GRAFANA_API_TOKEN" ]; then
+            echo "::warning::GRAFANA_URL or GRAFANA_API_TOKEN is not set, so the alerts were not pushed to Grafana."
+            exit 0
+          fi
+          python3 scripts/apply_grafana.py

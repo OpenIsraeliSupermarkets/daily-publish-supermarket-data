@@ -18,6 +18,10 @@ from typing import Callable, Dict, Iterable, Optional
 from utils.logging_config import Logger
 
 HEALTH_STATUS_FILE = "health_status.json"
+# The same verdict as metrics, for Alloy's textfile collector, which sends
+# them to Grafana Cloud (observability/config.alloy). Alerts on them are in
+# observability/grafana/monitoring.py.
+HEALTH_METRICS_FILE = "fetcher_health.prom"
 # The monitor writes every 60 s; a status file older than this means it
 # stopped. Shared by healthcheck.py and the system test's fetcher_published.py (#204).
 HEALTH_STATUS_MAX_AGE_SECONDS = 300
@@ -91,12 +95,20 @@ class HeartbeatManager:
         """
         Start a fresh heartbeat for a new process, so operations a previous
         container left running or failed don't count against this one.
+
+        `last_success` is kept: when each operation last ended well, in any
+        process, so Grafana's "no publish for 26 hours" alert survives a
+        restart (fetcher_operation_last_success_timestamp_seconds).
         """
+        last_success = self._read_heartbeat().get("last_success", {})
         self._write_heartbeat(
             {
                 "last_update": datetime.now().isoformat(),
                 "current_operation": None,
                 "operations": {},
+                "last_success": (
+                    last_success if isinstance(last_success, dict) else {}
+                ),
             }
         )
 
@@ -164,6 +176,13 @@ class HeartbeatManager:
                 "error": str(error) if error else None,
                 "error_type": error_type,
             }
+
+        if success:
+            if not isinstance(data.get("last_success"), dict):
+                data["last_success"] = {}
+            data["last_success"][operation] = data["operations"][operation][
+                "completed_at"
+            ]
 
         self._write_heartbeat(data)
         Logger.info(
@@ -380,8 +399,9 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         )
         idle = self.idle_seconds()
 
-        # Step 2: write it down for healthcheck.py.
+        # Step 2: write it down for healthcheck.py, and as metrics for Alloy.
         self._write_status(healthy, message, idle)
+        self._write_metrics(healthy, idle)
 
         # Step 3: stalled for too long. Say so loudly (CRITICAL also goes to
         # Discord), then exit so Docker restarts the container.
@@ -408,6 +428,31 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(status, f, ensure_ascii=False)
         os.replace(tmp_path, self.health_status_path)
+
+    def _write_metrics(self, healthy: bool, idle: float):
+        """Write the verdict and what each operation did as Prometheus metrics,
+        atomically. A failure here is logged and never stops the monitor."""
+        try:
+            with open(self.heartbeat_path, "r", encoding="utf-8") as f:
+                heartbeat = json.load(f)
+            operations = heartbeat.get("operations", {}) or {}
+            last_success = heartbeat.get("last_success", {}) or {}
+        except Exception:  # pylint: disable=broad-exception-caught
+            operations, last_success = {}, {}
+        try:
+            text = health_metrics_text(
+                healthy, idle, time.time(), operations, last_success
+            )
+            path = os.path.join(
+                os.path.dirname(self.health_status_path), HEALTH_METRICS_FILE
+            )
+            # The collector reads only *.prom, so the .tmp file is never half read.
+            tmp_path = path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp_path, path)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            Logger.error("Could not write the health metrics: %s", e)
 
     def _run(self):
         """The monitor loop: check now, then every interval. A failed check is
@@ -491,3 +536,75 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         gives it."""
         report = HealthMonitor.read_report(app_data_path, max_age_seconds)
         return report["healthy"], report["message"]
+
+
+def _label(value) -> str:
+    """A Prometheus label value, escaped."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def health_metrics_text(
+    healthy: bool,
+    idle_seconds: float,
+    checked_at: float,
+    operations: Dict,
+    last_success: Optional[Dict] = None,
+) -> str:
+    """The health monitor's verdict as Prometheus text, for Alloy.
+
+    - fetcher_healthy: 1 when the last check passed, else 0.
+    - fetcher_health_checked_timestamp_seconds: when it was checked. It stops
+      moving when the monitor or the container stops, which an alert catches.
+    - fetcher_idle_seconds: seconds since the last progress.
+    - fetcher_operation_failed{operation}: 1 when that operation's last run, in
+      this process, failed.
+    - fetcher_operation_last_success_timestamp_seconds{operation}: when it last
+      ended well, in this or an earlier process (the heartbeat's `last_success`).
+    """
+    lines = [
+        "# HELP fetcher_healthy 1 when the data-fetcher's last health check passed.",
+        "# TYPE fetcher_healthy gauge",
+        f"fetcher_healthy {1 if healthy else 0}",
+        "# HELP fetcher_health_checked_timestamp_seconds When the health monitor last checked.",
+        "# TYPE fetcher_health_checked_timestamp_seconds gauge",
+        f"fetcher_health_checked_timestamp_seconds {checked_at:.0f}",
+        "# HELP fetcher_idle_seconds Seconds since the data-fetcher last made progress.",
+        "# TYPE fetcher_idle_seconds gauge",
+        f"fetcher_idle_seconds {idle_seconds:.0f}",
+    ]
+
+    failed = []
+    for operation in sorted(operations):
+        details = operations[operation]
+        if not isinstance(details, dict):
+            continue
+        value = 1 if details.get("status") == "failed" else 0
+        failed.append(
+            f'fetcher_operation_failed{{operation="{_label(operation)}"}} {value}'
+        )
+
+    succeeded = []
+    for operation in sorted(last_success or {}):
+        try:
+            # pylint: disable=protected-access
+            done = HeartbeatManager._as_aware(last_success[operation]).timestamp()
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+        succeeded.append(
+            "fetcher_operation_last_success_timestamp_seconds"
+            f'{{operation="{_label(operation)}"}} {done:.0f}'
+        )
+
+    if failed:
+        lines += [
+            "# HELP fetcher_operation_failed 1 when the operation's last run failed.",
+            "# TYPE fetcher_operation_failed gauge",
+            *failed,
+        ]
+    if succeeded:
+        lines += [
+            "# HELP fetcher_operation_last_success_timestamp_seconds When the operation last ended well.",
+            "# TYPE fetcher_operation_last_success_timestamp_seconds gauge",
+            *succeeded,
+        ]
+    return "\n".join(lines) + "\n"
