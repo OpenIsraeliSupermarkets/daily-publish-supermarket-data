@@ -125,7 +125,7 @@
         "type": "prometheus",
         "uid": "${ds_prom}"
       },
-      "description": "Time since the data-fetcher container last started. A short time means it restarted (for example the stall watchdog, #192).",
+      "description": "Time since the data-fetcher process last started, as its health monitor reports it. A short time means it restarted (a deploy, or the stall watchdog, #192).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -175,12 +175,66 @@
             "type": "prometheus",
             "uid": "${ds_prom}"
           },
-          "expr": "time() - max(container_start_time_seconds{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\", name=\"data-fetcher\"})",
+          "expr": "time() - max(fetcher_process_started_timestamp_seconds{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
           "instant": true,
           "refId": "A"
         }
       ],
       "title": "Fetcher up for",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "The operation the data-fetcher is running now and how long it has run. Shows Waiting between runs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "mappings": [],
+          "unit": "s",
+          "noValue": "Waiting"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "id": 18,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "time() - max by (task) (fetcher_running_operation_started_timestamp_seconds{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "instant": true,
+          "refId": "A",
+          "legendFormat": "{{task}}"
+        }
+      ],
+      "title": "Running now",
       "type": "stat"
     },
     {
@@ -224,7 +278,7 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 8,
+        "x": 12,
         "y": 1
       },
       "id": 4,
@@ -297,7 +351,7 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 12,
+        "x": 16,
         "y": 1
       },
       "id": 5,
@@ -327,79 +381,6 @@
         }
       ],
       "title": "Publish failures",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "${ds_loki}"
-      },
-      "description": "Scraping operations that finished successfully in the selected time range.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "options": {
-                "match": "null",
-                "result": {
-                  "color": "red",
-                  "text": "0"
-                }
-              },
-              "type": "special"
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red"
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 16,
-        "y": 1
-      },
-      "id": 6,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "loki",
-            "uid": "${ds_loki}"
-          },
-          "expr": "sum(count_over_time({pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\", container=\"data-fetcher\"} |= \"Heartbeat: Completed operation 'scraping' with status 'success'\" [$__range]))",
-          "queryType": "instant",
-          "refId": "A"
-        }
-      ],
-      "title": "Scrapes OK",
       "type": "stat"
     },
     {

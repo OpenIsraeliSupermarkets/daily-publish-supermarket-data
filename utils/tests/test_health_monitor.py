@@ -364,3 +364,61 @@ def test_completion_fields_skip_unreadable_times():
 
     assert completion_fields({"started_at": None, "completed_at": None}) == ""
     assert completion_fields({}) == ""
+
+
+def test_a_running_operation_is_logged_and_reported(tmp_path, monkeypatch):
+    """While an operation runs, the monitor logs it with how long it has run,
+    and reports when it started, for "Current job" and "Running now"."""
+    from utils import heartbeat as hb
+
+    lines = []
+    monkeypatch.setattr(hb.Logger, "info", lambda msg, *a, **k: lines.append(msg))
+    started = datetime.now().astimezone() - timedelta(minutes=10)
+    _heartbeat(tmp_path, started, operation="converting")
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    running = [line for line in lines if "Running operation 'converting'" in line]
+    assert running, lines
+    assert " task=parser started_at=" in running[0]
+    seconds = float(running[0].rsplit("duration_seconds=", 1)[1])
+    assert 590 <= seconds <= 610
+    text = _metrics(tmp_path)
+    assert (
+        'fetcher_running_operation_started_timestamp_seconds{operation="converting",'
+        f'task="parser"}} {started.timestamp():.0f}'
+    ) in text
+    assert (
+        "fetcher_process_started_timestamp_seconds "
+        f"{monitor.started_at.timestamp():.0f}\n"
+    ) in text
+
+
+def test_nothing_running_logs_and_reports_no_running_operation(tmp_path, monkeypatch):
+    from utils import heartbeat as hb
+
+    lines = []
+    monkeypatch.setattr(hb.Logger, "info", lambda msg, *a, **k: lines.append(msg))
+    _heartbeat(tmp_path, datetime.now().astimezone(), status="success")
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    assert not [line for line in lines if "Running operation" in line]
+    text = _metrics(tmp_path)
+    assert "fetcher_running_operation" not in text
+    assert "fetcher_process_started_timestamp_seconds " in text
+
+
+def test_started_operation_logs_task_and_start(tmp_path, monkeypatch):
+    from utils import heartbeat as hb
+
+    lines = []
+    monkeypatch.setattr(hb.Logger, "info", lambda msg, *a, **k: lines.append(msg))
+    manager = HeartbeatManager(os.path.join(tmp_path, "heartbeat.json"))
+    manager.start_operation("publishing")
+    begun = [line for line in lines if "Started operation 'publishing'" in line]
+    assert begun, lines
+    assert " task=publish started_at=" in begun[0]
+    assert " duration_seconds=0.0" in begun[0]

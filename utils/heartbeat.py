@@ -43,15 +43,21 @@ def operation_task(operation: str) -> str:
     return OPERATION_TASKS.get(operation, operation)
 
 
-def completion_fields(entry: dict) -> str:
+def completion_fields(entry: dict, now: Optional[datetime] = None) -> str:
     """
-    ' task=... started_at=... duration_seconds=...' for an operation's
-    heartbeat entry, appended to the completed-operation log line so Grafana
-    can place each run at its start time. Empty when a time is unreadable.
+    ' started_at=... duration_seconds=...' for an operation's heartbeat entry,
+    appended to the started, running and completed log lines so Grafana's
+    "Current job" can show each run, also while it runs. The duration runs to
+    `completed_at`, or to `now` when given (a run still going). Empty when a
+    time is unreadable.
     """
     try:
         started = datetime.fromisoformat(entry["started_at"]).astimezone()
-        completed = datetime.fromisoformat(entry["completed_at"]).astimezone()
+        completed = (
+            now.astimezone()
+            if now is not None
+            else datetime.fromisoformat(entry["completed_at"]).astimezone()
+        )
     except (KeyError, TypeError, ValueError):
         return ""
     duration = max((completed - started).total_seconds(), 0.0)
@@ -119,9 +125,14 @@ class HeartbeatManager:
         Args:
             data: Dictionary to write to heartbeat file
         """
+        # Atomically: the health monitor reads this file from another thread,
+        # and a half-written file read as "Error reading heartbeat file" made
+        # the first check unhealthy for a whole minute (system test, 2026-12-13).
+        tmp_path = self.heartbeat_path + ".tmp"
         try:
-            with open(self.heartbeat_path, "w", encoding="utf-8") as f:
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, self.heartbeat_path)
         except Exception as e:
             Logger.error(f"Error writing heartbeat file: {e}")
 
@@ -169,7 +180,12 @@ class HeartbeatManager:
         }
 
         self._write_heartbeat(data)
-        Logger.info(f"Heartbeat: Started operation '{operation}'")
+        entry = data["operations"][operation]
+        Logger.info(
+            f"Heartbeat: Started operation '{operation}'"
+            f" task={operation_task(operation)}"
+            f"{completion_fields(entry, now=datetime.now())}"
+        )
 
     def complete_operation(
         self,
@@ -438,6 +454,7 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         # Step 2: write it down for healthcheck.py, and as metrics for Alloy.
         self._write_status(healthy, message, idle)
         self._write_metrics(healthy, idle)
+        self._log_running()
 
         # Step 3: stalled for too long. Say so loudly (CRITICAL also goes to
         # Discord), then exit so Docker restarts the container.
@@ -465,6 +482,29 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
             json.dump(status, f, ensure_ascii=False)
         os.replace(tmp_path, self.health_status_path)
 
+    def _running_operation(self) -> tuple[Optional[str], Dict]:
+        """The operation running now and its heartbeat entry, or (None, {})."""
+        try:
+            with open(self.heartbeat_path, "r", encoding="utf-8") as f:
+                heartbeat = json.load(f)
+        except Exception:  # pylint: disable=broad-exception-caught
+            return None, {}
+        return running_operation(heartbeat)
+
+    def _log_running(self):
+        """Log the running operation and how long it has run, once a check,
+        so Grafana's "Current job" shows a run while it is still going."""
+        operation, entry = self._running_operation()
+        if operation is None:
+            return
+        fields = completion_fields(entry, now=datetime.now())
+        if not fields:
+            return
+        Logger.info(
+            f"Heartbeat: Running operation '{operation}'"
+            f" task={operation_task(operation)}{fields}"
+        )
+
     def _write_metrics(self, healthy: bool, idle: float):
         """Write the verdict and what each operation did as Prometheus metrics,
         atomically. A failure here is logged and never stops the monitor."""
@@ -473,11 +513,20 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
                 heartbeat = json.load(f)
             operations = heartbeat.get("operations", {}) or {}
             last_success = heartbeat.get("last_success", {}) or {}
+            running, running_entry = running_operation(heartbeat)
         except Exception:  # pylint: disable=broad-exception-caught
             operations, last_success = {}, {}
+            running, running_entry = None, {}
         try:
             text = health_metrics_text(
-                healthy, idle, time.time(), operations, last_success
+                healthy,
+                idle,
+                time.time(),
+                operations,
+                last_success,
+                process_started=self.started_at.timestamp(),
+                running=running,
+                running_entry=running_entry,
             )
             path = os.path.join(
                 os.path.dirname(self.health_status_path), HEALTH_METRICS_FILE
@@ -574,6 +623,18 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         return report["healthy"], report["message"]
 
 
+def running_operation(heartbeat: Dict) -> tuple[Optional[str], Dict]:
+    """The heartbeat's current operation and its entry, when it is running;
+    otherwise (None, {})."""
+    if not isinstance(heartbeat, dict):
+        return None, {}
+    operation = heartbeat.get("current_operation")
+    entry = (heartbeat.get("operations") or {}).get(operation) if operation else None
+    if not isinstance(entry, dict) or entry.get("status") != "running":
+        return None, {}
+    return operation, entry
+
+
 def _label(value) -> str:
     """A Prometheus label value, escaped."""
     return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -585,6 +646,9 @@ def health_metrics_text(
     checked_at: float,
     operations: Dict,
     last_success: Optional[Dict] = None,
+    process_started: Optional[float] = None,
+    running: Optional[str] = None,
+    running_entry: Optional[Dict] = None,
 ) -> str:
     """The health monitor's verdict as Prometheus text, for Alloy.
 
@@ -596,6 +660,10 @@ def health_metrics_text(
       this process, failed.
     - fetcher_operation_last_success_timestamp_seconds{operation}: when it last
       ended well, in this or an earlier process (the heartbeat's `last_success`).
+    - fetcher_process_started_timestamp_seconds: when this fetcher process
+      started, for the dashboard's "Fetcher up for".
+    - fetcher_running_operation_started_timestamp_seconds{operation, task}: when
+      the operation running now started, only while one runs ("Running now").
     """
     lines = [
         "# HELP fetcher_healthy 1 when the data-fetcher's last health check passed.",
@@ -643,4 +711,26 @@ def health_metrics_text(
             "# TYPE fetcher_operation_last_success_timestamp_seconds gauge",
             *succeeded,
         ]
+    if process_started is not None:
+        lines += [
+            "# HELP fetcher_process_started_timestamp_seconds When the data-fetcher process started.",
+            "# TYPE fetcher_process_started_timestamp_seconds gauge",
+            f"fetcher_process_started_timestamp_seconds {process_started:.0f}",
+        ]
+    if running:
+        try:
+            # pylint: disable=protected-access
+            started = HeartbeatManager._as_aware(
+                (running_entry or {})["started_at"]
+            ).timestamp()
+        except Exception:  # pylint: disable=broad-exception-caught
+            started = None
+        if started is not None:
+            lines += [
+                "# HELP fetcher_running_operation_started_timestamp_seconds When the operation running now started.",
+                "# TYPE fetcher_running_operation_started_timestamp_seconds gauge",
+                "fetcher_running_operation_started_timestamp_seconds"
+                f'{{operation="{_label(running)}",task="{_label(operation_task(running))}"}}'
+                f" {started:.0f}",
+            ]
     return "\n".join(lines) + "\n"

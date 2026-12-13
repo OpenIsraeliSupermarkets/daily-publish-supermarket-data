@@ -88,6 +88,10 @@ services:
       - --disable-reporting
     ports:
       - "127.0.0.1:12345:12345"
+    # The host's cgroup namespace and tree, so cAdvisor sees the other
+    # containers. With Docker's default private namespace it saw only its own,
+    # so no per-container memory, CPU or start time reached Grafana (2026-12-13).
+    cgroup: host
     # A hard cap, and a Go soft limit under it. 192M was too tight on
     # home-server: Alloy took 4 to over 5 minutes to start (2026-12-13).
     deploy:
@@ -114,6 +118,7 @@ services:
       # Per-container counters and the data-fetcher's log, through Docker
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker:/var/lib/docker:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
       # The data-fetcher's health metrics (fetcher_health.prom), read-only
       - ${APP_DATA_PATH:-./app_data}:/fetcher_app_data:ro
 

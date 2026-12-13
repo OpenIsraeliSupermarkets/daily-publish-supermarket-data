@@ -144,13 +144,15 @@ ALERTS = [
 #    row of numbers: "Current job", then the alerts' state and one graph each.
 # ---------------------------------------------------------------------------
 
-# "Current job": each run of an operation is a bar at its start time, as tall
-# as it took, colored by task. The fetcher logs task, started_at and
-# duration_seconds on each completed operation (utils/heartbeat.py); runs
-# logged before that have none and do not show.
+# "Current job": each run of an operation, colored by task, while it runs and
+# after. The fetcher logs task, started_at and duration_seconds when an
+# operation starts, every minute while it runs, and when it ends
+# (utils/heartbeat.py), so each run rises from its start time to its full
+# duration and the run going now keeps growing. Runs logged before that have
+# only the line at the end, or none.
 CURRENT_JOB_QUERY = (
     '{pipeline="daily-publish", env="$env", host=~"$host", container="data-fetcher"}'
-    ' |= "Heartbeat: Completed operation" |= "duration_seconds="'
+    ' |~ "Heartbeat: (Started|Running|Completed) operation" |= "duration_seconds="'
     " | regexp `task=(?P<task>\\S+) started_at=(?P<started_at>\\S+)"
     " duration_seconds=(?P<duration_seconds>[0-9.]+)`"
 )
