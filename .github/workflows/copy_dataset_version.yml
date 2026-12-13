@@ -1,0 +1,55 @@
+name: Production | Copy a test dataset version to production
+
+# By hand only: copies one version of the test dataset
+# (erlichsefi/test-super-dataset-2) into the production dataset
+# (erlichsefi/israeli-supermarkets-2024) as a new version, to fill a missed
+# daily publish. scripts/copy_dataset_version.py does the work.
+#
+# Leave "apply" off first: the run downloads that version, prints its files
+# next to production's, and uploads nothing. It refuses a version with fewer
+# chain archives than production, which is what a system-test version looks
+# like. Then run again with "apply" on to upload.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number of erlichsefi/test-super-dataset-2 to copy"
+        required: true
+      apply:
+        description: "Upload to the production dataset (off: compare only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copy-to-production
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on:
+      - self-hosted
+      - production
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The fetcher's image has the Kaggle libraries and the repo's code; the
+      # script comes from this checkout, so a new image is not needed.
+      - name: Copy
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          APPLY: ${{ inputs.apply && '--apply' || '' }}
+        run: |
+          case "$VERSION" in ''|*[!0-9]*) echo "::error::version must be a number"; exit 1;; esac
+          image=$(docker inspect -f '{{.Config.Image}}' data-fetcher 2>/dev/null || true)
+          [ -n "$image" ] || image="erlichsefi/data-fetcher:latest"
+          echo "Using $image"
+          docker run --rm -e KAGGLE_API_TOKEN \
+            -v "$PWD/scripts/copy_dataset_version.py:/usr/src/app/scripts/copy_dataset_version.py:ro" \
+            "$image" python scripts/copy_dataset_version.py \
+              --source erlichsefi/test-super-dataset-2 --version "$VERSION" \
+              --destination erlichsefi/israeli-supermarkets-2024 $APPLY
