@@ -158,3 +158,30 @@ def test_the_header_shows_running_now_publishes_and_uptime_from_the_fetcher():
     assert "fetcher_running_operation_started" in header["Running now"]["targets"][0]["expr"]
     uptime = header["Fetcher up for"]["targets"][0]["expr"]
     assert "fetcher_process_started_timestamp_seconds" in uptime
+
+
+def test_current_job_marks_each_deploy_with_its_version(caplog):
+    """The deploy and restart marks read the line the fetcher logs at start,
+    and sit on "Current job"."""
+    import logging
+
+    from utils.heartbeat import HeartbeatManager
+
+    dashboard = apply_grafana.dashboard_body()["dashboard"]
+    current_job = next(p for p in dashboard["panels"] if p["title"] == "Current job")
+    marks = {a["name"]: a for a in dashboard["annotations"]["list"] if "expr" in a}
+    assert set(marks) == {"Deploys", "Restarts"}
+    assert all(a["filter"]["ids"] == [current_job["id"]] for a in marks.values())
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder, caplog.at_level(
+        logging.INFO, logger="data-fetcher"
+    ):
+        HeartbeatManager(f"{folder}/heartbeat.json").log_fetcher_start("v0.0.49")
+    line = next(r.getMessage() for r in caplog.records if "Fetcher started" in r.getMessage())
+    deploy = marks["Deploys"]["expr"]
+    assert re.search(r'\|= "([^"]+)"', deploy).group(1) in line
+    found = re.search(re.search(r"regexp `([^`]+)`", deploy).group(1), line)
+    assert found and found.group("version") == "v0.0.49"
+    assert "Restart" not in deploy and "kind=Restart " in marks["Restarts"]["expr"]

@@ -194,3 +194,25 @@ def test_a_failed_write_leaves_the_last_heartbeat_whole(tmp_path, monkeypatch):
     assert open(path, encoding="utf-8").read() == before
     monkeypatch.undo()
     assert json.loads(before)["current_operation"] == "scraping"
+
+
+def test_a_new_version_is_a_deploy_and_the_same_one_a_restart(tmp_path, caplog):
+    """The fetcher's start line says Deploy for a new version and Restart for
+    the same one, for the deploy marks on the dashboard's "Current job"."""
+    import logging
+
+    manager = HeartbeatManager(str(tmp_path / "heartbeat.json"))
+    with caplog.at_level(logging.INFO, logger="data-fetcher"):
+        assert manager.log_fetcher_start("v0.0.48") == "Deploy"
+        assert manager.log_fetcher_start("v0.0.48") == "Restart"
+        assert manager.log_fetcher_start("v0.0.49") == "Deploy"
+    lines = [r.getMessage() for r in caplog.records if "Fetcher started" in r.getMessage()]
+    assert lines[0].endswith("kind=Deploy version=v0.0.48 previous=none")
+    assert lines[2].endswith("kind=Deploy version=v0.0.49 previous=v0.0.48")
+
+
+def test_the_two_cleans_are_different_tasks():
+    from utils.heartbeat import operation_task
+
+    assert operation_task("clean_dump_files") == "dump-clean"
+    assert operation_task("clean_all_source_data") == "full-clean"
