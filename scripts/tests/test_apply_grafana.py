@@ -103,6 +103,8 @@ def test_dashboard_keeps_the_base_and_adds_current_job():
     assert "staging" not in json.dumps(dashboard).lower()
     env = [v for v in dashboard["templating"]["list"] if v["name"] == "env"]
     assert env and env[0]["type"] == "constant" and env[0]["query"] == "production"
+    sources = [v for v in dashboard["templating"]["list"] if v["type"] == "datasource"]
+    assert sources and all(v["hide"] == 2 for v in sources)
     cells = set()
     for panel in dashboard["panels"]:
         g = panel["gridPos"]

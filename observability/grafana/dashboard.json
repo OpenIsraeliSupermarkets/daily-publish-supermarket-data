@@ -1016,8 +1016,12 @@
   "templating": {
     "list": [
       {
-        "current": {},
-        "hide": 0,
+        "current": {
+          "selected": true,
+          "text": "grafanacloud-osi-prom",
+          "value": "grafanacloud-prom"
+        },
+        "hide": 2,
         "label": "Metrics",
         "name": "ds_prom",
         "options": [],
@@ -1027,8 +1031,12 @@
         "type": "datasource"
       },
       {
-        "current": {},
-        "hide": 0,
+        "current": {
+          "selected": true,
+          "text": "grafanacloud-osi-logs",
+          "value": "grafanacloud-logs"
+        },
+        "hide": 2,
         "label": "Logs",
         "name": "ds_loki",
         "options": [],
