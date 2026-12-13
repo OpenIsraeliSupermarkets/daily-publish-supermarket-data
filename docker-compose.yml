@@ -88,13 +88,14 @@ services:
       - --disable-reporting
     ports:
       - "127.0.0.1:12345:12345"
-    # The host is small: a hard cap, and a Go soft limit under it.
+    # A hard cap, and a Go soft limit under it. 192M was too tight on
+    # home-server: Alloy took 4 to over 5 minutes to start (2026-12-13).
     deploy:
       resources:
         limits:
-          memory: 192M
+          memory: 512M
     environment:
-      - GOMEMLIMIT=150MiB
+      - GOMEMLIMIT=400MiB
       - GRAFANA_CLOUD_PROMETHEUS_URL=${GRAFANA_CLOUD_PROMETHEUS_URL:-}
       - GRAFANA_CLOUD_PROMETHEUS_USER=${GRAFANA_CLOUD_PROMETHEUS_USER:-}
       - GRAFANA_CLOUD_LOKI_URL=${GRAFANA_CLOUD_LOKI_URL:-}
