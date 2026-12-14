@@ -51,6 +51,17 @@ def hours_since_success(operation):
     )
 
 
+def hours_since_success_or_first_report(operation):
+    """Like hours_since_success, but when `operation` has never ended well
+    it counts from the fetcher's first health report in the last 3 days. A
+    fresh install that never publishes has no success to count from; without
+    this the alert has no data and stays quiet (found 2026-12-14)."""
+    return (
+        f"({hours_since_success(operation)}) or (time() - min(min_over_time("
+        f"fetcher_health_checked_timestamp_seconds{{{PRODUCTION}}}[3d])))"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 1. Alerts.
 #
@@ -105,11 +116,13 @@ ALERTS = [
         "no_data_fires": False,
         "summary": "The data-fetcher's {{ $labels.operation }} step failed. It clears when the next run of that step succeeds.",
     },
-    # The daily publish to Kaggle was missed: 24 hours, plus 2 of slack.
+    # The daily publish to Kaggle was missed: 24 hours, plus 2 of slack. On a
+    # fresh install with no publish yet, it counts from the first health
+    # report, so a fetcher that never publishes still fires.
     {
         "uid": "daily-publish-no-publish",
         "title": "No publish to Kaggle for 26 hours",
-        "query": hours_since_success("publishing"),
+        "query": hours_since_success_or_first_report("publishing"),
         "fires_when": ("gt", 26 * 3600),
         "for": "5m",
         "no_data_fires": False,

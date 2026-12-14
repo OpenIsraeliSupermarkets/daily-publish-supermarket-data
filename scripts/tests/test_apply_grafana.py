@@ -185,3 +185,16 @@ def test_current_job_marks_each_deploy_with_its_version(caplog):
     found = re.search(re.search(r"regexp `([^`]+)`", deploy).group(1), line)
     assert found and found.group("version") == "v0.0.49"
     assert "Restart" not in deploy and "kind=Restart " in marks["Restarts"]["expr"]
+
+
+def test_no_publish_counts_from_the_first_report_before_any_publish():
+    """A fresh install has no publishing success to count from. The rule
+    falls back to the fetcher's first health report, so a fetcher that
+    never publishes still fires (home-server, 2026-12-14)."""
+    query = {a["uid"]: a for a in m.ALERTS}["daily-publish-no-publish"]["query"]
+    first, fallback = query.split(" or ")
+    assert 'operation="publishing"' in first
+    assert "max_over_time(" in first
+    assert "min(min_over_time(fetcher_health_checked_timestamp_seconds" in fallback
+    assert fallback.endswith("[3d])))")
+    assert query.count("(") == query.count(")")
