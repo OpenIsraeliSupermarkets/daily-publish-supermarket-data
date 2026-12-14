@@ -67,27 +67,48 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
             self.executed_jobs += 1
             Logger.info(f"Done {operations}")
 
-    def _scrape_day(self):
-        """The day the scraper asks for: the stamped day while its publish waits.
+    def _catch_up_day(self):
+        """The unpublished day still owed its catch-up scrape, or None.
 
-        After midnight the day in dag_state.json (final_day) is still the one
-        that has not been published. Asking for that day, rather than the
-        clock's day one hour back (#246), picks up its last files whenever the
-        first cycle after midnight starts, then the publish sends it. Once the
-        publish moves the stamp to today, the usual rule applies.
+        That is the stamped day (final_day) once the clock has moved past it,
+        until one scrape of it has finished. A day given by hand (WHEN) has no
+        catch-up.
         """
-        # A day given by hand (WHEN) wins, as before.
         if self.when_date:
-            return super()._scrape_day()
-
+            return None
         final_day = self.dag_state.final_day()
         cycle_day = (self.last_execution_time or self._now()).date()
-        if final_day is not None and final_day < cycle_day:
-            Logger.info("Publish of %s pending: scraping that day", final_day)
-            return pytz.timezone("Asia/Jerusalem").localize(
-                datetime.datetime.combine(final_day, datetime.time(12))
-            )
-        return super()._scrape_day()
+        if final_day is None or final_day >= cycle_day:
+            return None
+        if self.dag_state.caught_up_day() == final_day:
+            return None
+        return final_day
+
+    def _scrape_day(self):
+        """The day the scraper asks for: the clock's, with one exception.
+
+        Normally the usual rule (#246): the day one hour back, or a day given
+        by hand. The exception: the first cycle after midnight, while the
+        stamped day is unpublished and has not had its catch-up scrape, asks
+        for that day, so its last files are in before the publish. After that
+        scrape finishes, scraping follows the clock even if the publish fails
+        and is retried.
+        """
+        day = self._catch_up_day()
+        if day is None:
+            return super()._scrape_day()
+        Logger.info("Catch-up scrape of %s before its publish", day)
+        return pytz.timezone("Asia/Jerusalem").localize(
+            datetime.datetime.combine(day, datetime.time(12))
+        )
+
+    def _execute_scraping(self, *args, **kwargs):
+        """Scrape; record the catch-up once its scrape has finished."""
+        day = self._catch_up_day()
+        result = super()._execute_scraping(*args, **kwargs)
+        if day is not None:
+            self.dag_state.record_caught_up_day(day)
+        return result
 
     def _execute_final_operations(self, final_operations):
         """Run the final operations; record the day when none failed (#211).
