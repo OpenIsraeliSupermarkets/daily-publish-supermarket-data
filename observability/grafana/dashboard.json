@@ -515,6 +515,514 @@
       "type": "timeseries"
     },
     {
+      "id": 19,
+      "type": "row",
+      "title": "What it collected",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Data quality, last cycle",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "After every cycle the fetcher judges what it has collected today against the daily quality gate's limits (scripts/quality_thresholds.env). Good: every indicator within its limit. Below limits: at least one is not; the table beside says which.",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 4,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Good",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "Below limits",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Not judged",
+                  "color": "orange",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "max(fetcher_quality_healthy{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "A",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Last quality check",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "Time since the fetcher last computed the quality numbers. They are computed after every cycle, about once an hour, so over 3 hours means cycles stopped finishing.",
+      "gridPos": {
+        "x": 4,
+        "y": 13,
+        "w": 4,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Never",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 7200
+              },
+              {
+                "color": "red",
+                "value": 10800
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "time() - max(fetcher_quality_computed_timestamp_seconds{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "A",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Quality indicators against their limits",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "The daily quality gate's indicators, as of the last cycle. Min: the value must be at least the limit. Max: at most the limit.",
+      "gridPos": {
+        "x": 8,
+        "y": 13,
+        "w": 16,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Result"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "Within limit",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "Over limit",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "max by (indicator) (fetcher_quality_indicator{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "A",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "max by (indicator, op) (fetcher_quality_indicator_threshold{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "B",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "max by (indicator) (fetcher_quality_indicator_ok{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "C",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "indicator": 0,
+              "Value #A": 1,
+              "op": 2,
+              "Value #B": 3,
+              "Value #C": 4
+            },
+            "renameByName": {
+              "indicator": "Indicator",
+              "Value #A": "Value",
+              "op": "Limit is",
+              "Value #B": "Limit",
+              "Value #C": "Result"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "state-timeline",
+      "title": "Each indicator, cycle by cycle",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "Green while the indicator is within the quality gate's limit, red while it is not. A new value comes after every cycle.",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Within limit",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "Over limit",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "max by (indicator) (fetcher_quality_indicator_ok{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "A",
+          "legendFormat": "{{indicator}}"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Files downloaded so far today, by chain",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "Each chain's downloads since the last publish. Every line should climb during the day and drop to zero after the publish. A chain flat at zero all day downloaded nothing.",
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "max by (chain) (fetcher_quality_files_downloaded{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"})",
+          "refId": "A",
+          "legendFormat": "{{chain}}"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "New files per hour",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "Files the cycles added each hour, all chains together, and files that failed to download. Most hours should add files; failed should stay near zero.",
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "1h",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "sum(increase(fetcher_quality_files_downloaded{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"}[$__interval]))",
+          "refId": "A",
+          "legendFormat": "downloaded"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "expr": "sum(increase(fetcher_quality_files_download_failed{pipeline=\"daily-publish\", env=\"$env\", host=~\"$host\"}[$__interval]))",
+          "refId": "B",
+          "legendFormat": "failed"
+        }
+      ]
+    },
+    {
       "datasource": {
         "type": "loki",
         "uid": "${ds_loki}"
@@ -524,7 +1032,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 33
       },
       "id": 9,
       "options": {
@@ -561,7 +1069,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 21
+        "y": 42
       },
       "id": 10,
       "options": {
@@ -594,7 +1102,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 54
       },
       "id": 11,
       "panels": [],
@@ -633,7 +1141,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 34
+        "y": 55
       },
       "id": 12,
       "options": {
@@ -702,7 +1210,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 34
+        "y": 55
       },
       "id": 13,
       "options": {
@@ -759,7 +1267,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 34
+        "y": 55
       },
       "id": 14,
       "options": {
@@ -826,7 +1334,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 42
+        "y": 63
       },
       "id": 15,
       "options": {
@@ -893,7 +1401,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 42
+        "y": 63
       },
       "id": 16,
       "options": {
@@ -950,7 +1458,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 42
+        "y": 63
       },
       "id": 17,
       "options": {

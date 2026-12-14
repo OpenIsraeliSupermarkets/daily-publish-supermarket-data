@@ -1221,6 +1221,31 @@ def test_write_quality_indicators_creates_files(status_dirs):
     assert "parsing" in health_payload["improvements"]
 
 
+def test_write_quality_indicators_writes_metrics_for_the_dashboard(
+    status_dirs, tmp_path
+):
+    bareket_file = DumpFolderNames["BAREKET"].value.lower()
+    started = datetime(2026, 1, 1, 10, 0, 0)
+    _write_json(
+        os.path.join(status_dirs["scraping"], f"{bareket_file}.json"),
+        _scraper_status("task-1", started, ["Price1.xml"], ["Price1.xml"]),
+    )
+    metrics = tmp_path / "metrics"
+
+    write_quality_indicators(
+        status_dirs["quality"],
+        status_dirs["scraping"],
+        status_dirs["converting"],
+        ["BAREKET"],
+        FileTypesFilters.all_types(),
+        metrics_folder=str(metrics),
+    )
+
+    text = (metrics / "fetcher_quality.prom").read_text(encoding="utf-8")
+    assert 'fetcher_quality_files_downloaded{chain="BAREKET"} 1' in text
+    assert "fetcher_quality_computed_timestamp_seconds " in text
+
+
 def test_write_quality_indicators_skips_missing_scraping_folder(tmp_path):
     quality = tmp_path / "quality"
     write_quality_indicators(

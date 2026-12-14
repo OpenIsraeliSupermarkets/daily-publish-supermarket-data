@@ -34,7 +34,8 @@ INDICATORS: List[Indicator] = [
 def load_thresholds() -> Dict[str, float]:
     """The thresholds set in the environment, by threshold key.
 
-    ``scripts/quality_gate.sh`` sets every one. Anywhere else, an unset
+    ``scripts/quality_thresholds.env`` sets every one, for the gate and the
+    fetcher (docker-compose.yml). Anywhere else, an unset
     threshold means that indicator is published but not judged.
     """
     thresholds = {}

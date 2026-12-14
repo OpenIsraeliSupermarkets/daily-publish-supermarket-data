@@ -19,6 +19,10 @@ services:
       options:
         max-size: "50m"
         max-file: "5"
+    # The quality gate's limits, so every cycle's pipeline_health.json and the
+    # dashboard's quality panels judge each indicator as the daily gate does.
+    env_file:
+      - scripts/quality_thresholds.env
     environment:
       # Only used when OUTPUT_DESTINATION=mongo; the Mongo itself is not part
       # of this compose (docker-compose.ci.yml adds one for the tests).
