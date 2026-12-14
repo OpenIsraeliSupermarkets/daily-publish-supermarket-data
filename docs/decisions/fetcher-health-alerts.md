@@ -7,7 +7,7 @@
 - **Alerts as code:** `observability/grafana/monitoring.py`, pushed by `scripts/apply_grafana.py` (stdlib only) from `.github/workflows/grafana_apply.yml`: a dry run on PRs, an apply after each successful release, or by hand. They live in their own Grafana folder and rule group, `daily-publish-fetcher`, with a dashboard of the same name. Rules: production machine silent, health not reported for 15 minutes, no progress for an hour, an operation failed (one alert per operation), no publish for 26 hours, no scrape for 6 hours, the container restarted more than twice in an hour. All read `env="production"` only.
 - **Notifications:** the apply does not touch contact points or notification policies. A firing alert goes wherever the stack's notification policy sends it; each rule carries `severity=critical` and `pipeline=daily-publish` for routing.
 - **Needs:** repository secrets `GRAFANA_URL` and `GRAFANA_API_TOKEN` (service-account token, Editor role). Without them the apply warns and skips.
-- **First day:** until the first publish after this deploy, the fetcher has no `last_success` for publishing, and the "no publish" rule treats no data as fine. The other rules (health not reported, stalled, failed) cover that day.
+- **First day (changed 2026-12-14):** until the first publish, the fetcher has no `last_success` for publishing. The "no publish" rule then counts from the fetcher's first health report in the last 3 days, so a fresh install that never publishes still fires after 26 hours. Before, it treated no data as fine and relied on the other rules, but on home-server's first days nothing failed or stalled: the fetcher just never published, and no alert fired.
 
 ## Dashboard (Sefi, 2026-12-13)
 
