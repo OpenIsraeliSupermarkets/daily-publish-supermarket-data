@@ -297,3 +297,35 @@ def test_one_publish_per_day(publisher):
     _set_now(publisher, tomorrow.replace(hour=2, minute=5))
     publisher.last_execution_time = tomorrow.replace(hour=1, minute=40)
     assert not publisher._should_execute_final_operations("EOD")
+
+
+# -- the scrape day: the stamped day while its publish waits -------------------
+
+
+def test_pending_publish_scrapes_the_stamped_day(publisher):
+    # Started at 01:30: one hour back is already today, but yesterday is
+    # still unpublished, so the scraper asks for yesterday
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
+    publisher.last_execution_time = TODAY.replace(hour=1, minute=30)
+
+    assert publisher._scrape_day().date() == YESTERDAY.date()
+
+
+def test_published_day_scrapes_as_before(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(TODAY.date())
+    publisher.last_execution_time = TODAY
+    usual = datetime.datetime(2026, 12, 6, 9, 0)
+
+    with patch(
+        "publishers.dag_publisher.SupermarketDataPublisherInterface._scrape_day",
+        return_value=usual,
+    ):
+        assert publisher._scrape_day() == usual
+
+
+def test_given_day_wins_over_the_stamp(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
+    publisher.last_execution_time = TODAY
+    publisher.when_date = datetime.datetime(2026, 11, 1, 12, 0)
+
+    assert publisher._scrape_day() == publisher.when_date

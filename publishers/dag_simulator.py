@@ -6,6 +6,7 @@ Provides scheduling and execution of tasks at specified times.
 from utils import Logger
 import time
 import datetime
+import pytz
 import schedule
 from remotes import KaggleUploader, MongoDbUploader
 from publishers.dag_publisher import SupermarketDataPublisherInterface
@@ -65,6 +66,28 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
         finally:
             self.executed_jobs += 1
             Logger.info(f"Done {operations}")
+
+    def _scrape_day(self):
+        """The day the scraper asks for: the stamped day while its publish waits.
+
+        After midnight the day in dag_state.json (final_day) is still the one
+        that has not been published. Asking for that day, rather than the
+        clock's day one hour back (#246), picks up its last files whenever the
+        first cycle after midnight starts, then the publish sends it. Once the
+        publish moves the stamp to today, the usual rule applies.
+        """
+        # A day given by hand (WHEN) wins, as before.
+        if self.when_date:
+            return super()._scrape_day()
+
+        final_day = self.dag_state.final_day()
+        cycle_day = (self.last_execution_time or self._now()).date()
+        if final_day is not None and final_day < cycle_day:
+            Logger.info("Publish of %s pending: scraping that day", final_day)
+            return pytz.timezone("Asia/Jerusalem").localize(
+                datetime.datetime.combine(final_day, datetime.time(12))
+            )
+        return super()._scrape_day()
 
     def _execute_final_operations(self, final_operations):
         """Run the final operations; record the day when none failed (#211).
