@@ -18,6 +18,9 @@ The series come from Alloy on the production machine
 (observability/config.alloy):
   - fetcher_*: the data-fetcher's health monitor writes them every minute
     (utils/heartbeat.py, fetcher_health.prom);
+  - fetcher_quality_*: what each cycle collected and its quality verdict,
+    written after every cycle (managers/quality_metrics.py,
+    fetcher_quality.prom), drawn in dashboard.json's "What it collected" row;
   - up and container_*: Alloy's own scrape and cAdvisor.
 Every series carries pipeline="daily-publish" and env="production"; the host
 label is left out, so moving to another machine needs no change here.

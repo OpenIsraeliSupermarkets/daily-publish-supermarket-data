@@ -14,7 +14,7 @@ class Indicator:
     threshold is a floor (``op = "min"``) or a ceiling (``op = "max"``).
 
     Threshold values are not in the code: they come from ``env_var``, whose
-    defaults live in one place, ``scripts/quality_gate.sh``.
+    defaults live in one place, ``scripts/quality_thresholds.env``.
     """
 
     name: str = ""

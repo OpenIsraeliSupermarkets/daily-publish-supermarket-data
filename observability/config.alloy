@@ -18,6 +18,8 @@
 // What it collects:
 //   - the data-fetcher's own health: the health monitor's verdict and when
 //     each operation last ended well or failed (fetcher_health.prom, below);
+//   - what each cycle collected and its quality verdict against the quality
+//     gate's limits (fetcher_quality.prom, managers/quality_metrics.py);
 //   - host memory, swap, OOM kills, disk and load (node exporter);
 //   - memory, CPU and start time per container (cAdvisor);
 //   - the data-fetcher container's log, without DEBUG lines.
@@ -37,7 +39,9 @@ prometheus.exporter.unix "host" {
 	set_collectors = ["meminfo", "vmstat", "filesystem", "loadavg", "textfile"]
 
 	// The data-fetcher's health monitor writes fetcher_health.prom into its
-	// app_data every minute (utils/heartbeat.py). docker-compose.yml mounts
+	// app_data every minute (utils/heartbeat.py).
+	// After every cycle it also writes fetcher_quality.prom there
+	// (managers/quality_metrics.py). docker-compose.yml mounts
 	// that folder here, read-only. Alerts on it: observability/grafana/.
 	textfile {
 		directory = "/fetcher_app_data"

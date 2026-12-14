@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections import defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -23,6 +24,7 @@ from managers.indicators.parser_quality import ParserQuality
 from managers.indicators.parsing import parser_section
 from managers.indicators.scraper_quality import ScraperQuality
 from managers.indicators.scraping import scraper_section
+from managers.quality_metrics import write_quality_metrics
 from managers.indicators.status_files import (
     TZ,
     dump_stem,
@@ -766,11 +768,14 @@ def write_quality_indicators(
     enabled_scrapers: List[str],
     enabled_file_types: List[str],
     outputs_folder: Optional[str] = None,
+    metrics_folder: Optional[str] = None,
 ) -> None:
     """Recompute and persist quality indicator JSON files.
 
     With ``outputs_folder``, also measures end-to-end coverage against the
-    ``file_name`` column of the output CSVs.
+    ``file_name`` column of the output CSVs. With ``metrics_folder``, also
+    writes the same numbers as Prometheus metrics there, for the dashboard
+    (managers/quality_metrics.py).
     """
 
     if not os.path.isdir(scraping_status_folder):
@@ -829,6 +834,11 @@ def write_quality_indicators(
         json.dump(parser_quality, handle, indent=2, default=str)
     with open(health_path, "w", encoding="utf-8") as handle:
         json.dump(pipeline_health, handle, indent=2, default=str)
+
+    if metrics_folder is not None:
+        write_quality_metrics(
+            metrics_folder, pipeline_health, scraper_quality, time.time()
+        )
 
     Logger.info(
         "Quality indicators written: scrape_snapshot=%s parse_snapshot=%s "
