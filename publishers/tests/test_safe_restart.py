@@ -270,3 +270,30 @@ def test_next_days_publish_uploads_again(publish):
     publish._upload_and_clean()
 
     assert publish._upload_to_kaggle.call_count == 2
+
+
+def test_a_cycle_across_midnight_waits_for_the_next_cycle(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(TODAY.date())
+    tomorrow = TODAY + datetime.timedelta(days=1)
+
+    # Started 23:50, ended 00:15: it scraped before midnight, so no publish
+    _set_now(publisher, tomorrow.replace(hour=0, minute=15))
+    publisher.last_execution_time = TODAY.replace(hour=23, minute=50)
+    assert not publisher._should_execute_final_operations("EOD")
+
+    # The next cycle starts after midnight: publish
+    _set_now(publisher, tomorrow.replace(hour=1, minute=10))
+    publisher.last_execution_time = tomorrow.replace(hour=0, minute=45)
+    assert publisher._should_execute_final_operations("EOD")
+
+
+def test_one_publish_per_day(publisher):
+    tomorrow = TODAY + datetime.timedelta(days=1)
+    _set_now(publisher, tomorrow.replace(hour=1, minute=10))
+    publisher.last_execution_time = tomorrow.replace(hour=0, minute=45)
+    DagStateFile(publisher.app_folder).record_final_day(tomorrow.date())
+
+    # The day's publish is done: the next cycle does not publish again
+    _set_now(publisher, tomorrow.replace(hour=2, minute=5))
+    publisher.last_execution_time = tomorrow.replace(hour=1, minute=40)
+    assert not publisher._should_execute_final_operations("EOD")

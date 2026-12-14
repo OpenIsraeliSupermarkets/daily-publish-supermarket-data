@@ -75,21 +75,13 @@ class TestSupermarketDataPublisher:
         # Setup mocks
         # Simulate time advancing by 1 hour every second in a separate thread
 
-        current_time = [fixed_datetime]
-        duration_of_execution = 1
         sleep_time = 1
-        for i in range(25):
-            # end
-            end_execution_time = current_time[-1] + datetime.timedelta(
-                hours=duration_of_execution
-            )
-
-            current_time.extend(
-                [
-                    end_execution_time,
-                    end_execution_time + datetime.timedelta(seconds=sleep_time),
-                ]
-            )
+        # One clock read per run of the operations (its start): a run every
+        # hour from midnight. The publish waits for the first run that
+        # starts on the next day (the 25th, at 00:00), then runs once.
+        current_time = [
+            fixed_datetime + datetime.timedelta(hours=i) for i in range(30)
+        ]
 
         def get_time():
             return current_time.pop(0)
@@ -107,5 +99,5 @@ class TestSupermarketDataPublisher:
                     should_stop_dag="ONCE",
                 )
 
-                # Should execute operations once
-                assert mock_super_run.call_count == 25
+                # 25 runs of the operations, then the publish
+                assert mock_super_run.call_count == 26

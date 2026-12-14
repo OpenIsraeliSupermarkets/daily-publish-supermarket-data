@@ -79,16 +79,24 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
     def _should_execute_final_operations(self, should_execute_final_operations):
         """Return True if the repeat condition is met"""
         if should_execute_final_operations == "EOD":
-            # Publish on the first cycle of a day later than the stamp, even
-            # after a restart (#211). A fresh install stamps the day of its
-            # first cycle, so a deploy at noon waits for midnight instead of
-            # publishing half a day. A publish that finishes replaces the
-            # stamp; a failed one leaves it, so the next cycle tries again.
+            # Publish after the first cycle that STARTED on a day later than
+            # the stamp, even after a restart (#211). A fresh install stamps
+            # the day of its first cycle, so a deploy at noon waits for
+            # midnight instead of publishing half a day. A publish that
+            # finishes replaces the stamp; a failed one leaves it, so the next
+            # cycle tries again.
+            #
+            # The cycle's start, not the clock: a cycle that runs across
+            # midnight scraped before midnight and may have missed the day's
+            # last files, and a publish after it would stamp the old day and
+            # publish again on the next cycle. The next cycle starts after
+            # midnight and still scrapes the old day (one hour back, #246).
+            cycle_day = (self.last_execution_time or self._now()).date()
             final_day = self.dag_state.final_day()
             if final_day is None:
-                final_day = (self.last_execution_time or self._now()).date()
+                final_day = cycle_day
                 self.dag_state.record_final_day(final_day)
-            return final_day < self._now().date()
+            return final_day < cycle_day
         elif should_execute_final_operations == "ONCE":
             return self.last_execution_time is not None
         elif isinstance(should_execute_final_operations, int):

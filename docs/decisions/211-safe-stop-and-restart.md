@@ -40,6 +40,9 @@ had just ended with the clock, so it fired only when one cycle ran across
 midnight. On home-server no cycle did on Dec 13-14 (23:20-23:46, then
 00:16-00:32), so nothing published. A fresh install now stamps `final_day` with the day of its first cycle;
 the first cycle of any later day publishes, and each finished publish
-replaces the stamp (a failed one leaves it, so the next cycle retries). One
-date, kept in `dag_state.json`, so it survives restarts. The dashboard's Publish failures box counts the
+replaces the stamp (a failed one leaves it, so the next cycle retries). The check uses the day the cycle
+started, not the clock: a cycle that runs across midnight scraped before it,
+so it does not publish; the next cycle starts after midnight, still scrapes
+the old day (one hour back, #246) and publishes it once. One date, kept in
+`dag_state.json`, so it survives restarts. The dashboard's Publish failures box counts the
 heartbeat's failed publishing line, once per failed publish.
