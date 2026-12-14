@@ -21,9 +21,10 @@ class DagState(BaseModel):
     # "done" is shorter than the DAG, the DAG was cut.
     dag: Optional[str] = None
     done: List[str] = []
-    # The day the final operations last finished without a failure. It
-    # replaces the in-memory last-run time, so a restart around midnight
-    # still runs the day's publish.
+    # The day the data on disk started: stamped on the first cycle of a fresh
+    # install, then replaced with the day of each publish that finished
+    # without a failure. The first cycle of any later day publishes. Kept on
+    # disk, so a restart around midnight still runs the day's publish.
     final_day: Optional[datetime.date] = None
 
     def was_cut(self) -> bool:
