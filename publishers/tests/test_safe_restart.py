@@ -142,6 +142,47 @@ def test_fresh_install_waits_for_midnight(publisher):
     assert not publisher._should_execute_final_operations("EOD")
 
 
+def test_fresh_install_publishes_on_the_first_cycle_of_the_next_day(publisher):
+    # Last cycle of the first day ends before midnight: no publish
+    _set_now(publisher, TODAY.replace(hour=23, minute=46))
+    publisher.last_execution_time = TODAY.replace(hour=23, minute=20)
+    assert not publisher._should_execute_final_operations("EOD")
+
+    # The next cycle runs wholly after midnight: publish (it used to wait
+    # for a cycle that ran across midnight)
+    tomorrow = TODAY + datetime.timedelta(days=1)
+    _set_now(publisher, tomorrow.replace(hour=0, minute=32))
+    publisher.last_execution_time = tomorrow.replace(hour=0, minute=16)
+    assert publisher._should_execute_final_operations("EOD")
+
+
+def test_fresh_install_keeps_its_first_day_across_a_restart(publisher):
+    _set_now(publisher, TODAY)
+    publisher.last_execution_time = TODAY
+    assert not publisher._should_execute_final_operations("EOD")
+
+    # A restart after midnight: a new publisher on the same app folder
+    restarted = SupermarketDataPublisher(
+        long_term_db_target=Mock(),
+        short_term_db_target=Mock(),
+        app_folder=publisher.app_folder,
+    )
+    tomorrow = TODAY + datetime.timedelta(days=1)
+    _set_now(restarted, tomorrow.replace(hour=0, minute=40))
+    restarted.last_execution_time = tomorrow.replace(hour=0, minute=10)
+    assert restarted._should_execute_final_operations("EOD")
+
+
+def test_published_once_ignores_the_first_cycle_day(publisher):
+    state = DagStateFile(publisher.app_folder)
+    state.record_first_cycle_day(YESTERDAY.date())
+    state.record_final_day(TODAY.date())
+    _set_now(publisher, TODAY)
+    publisher.last_execution_time = TODAY
+
+    assert not publisher._should_execute_final_operations("EOD")
+
+
 def test_failed_final_operations_leave_the_day_unrecorded(publisher):
     DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
     _stub_operations(publisher, failing={"publishing"})

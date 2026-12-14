@@ -84,13 +84,16 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
             final_day = self.dag_state.final_day()
             if final_day is not None:
                 return final_day < self._now().date()
-            # Never finished (a fresh install): wait for the first iteration
-            # that crosses midnight, so a deploy at noon doesn't publish half
-            # a day.
-            return (
-                self.last_execution_time
-                and self.last_execution_time.date() < self._now().date()
-            )
+            # Never finished (a fresh install): publish on the first cycle of
+            # a day after the first cycle here, so a deploy at noon doesn't
+            # publish half a day. The day is kept on disk: comparing with the
+            # start of the cycle that just ended only fired when one cycle
+            # ran across midnight, which most nights none does.
+            first_day = self.dag_state.first_cycle_day()
+            if first_day is None:
+                first_day = (self.last_execution_time or self._now()).date()
+                self.dag_state.record_first_cycle_day(first_day)
+            return first_day < self._now().date()
         elif should_execute_final_operations == "ONCE":
             return self.last_execution_time is not None
         elif isinstance(should_execute_final_operations, int):

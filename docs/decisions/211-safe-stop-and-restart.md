@@ -32,3 +32,13 @@ A kill after the Kaggle upload returned but before `uploaded` is written (millis
 **Rejected:** holding SIGTERM until a publish ends (first version of #215): a stop could wait up to 6 h, and an OOM kill or power cut ignores it anyway.
 
 **Until:** permanent.
+
+## Fresh install: first publish (2026-12-14)
+
+With no `final_day` yet, the EOD rule compared the start of the cycle that
+had just ended with the clock, so it fired only when one cycle ran across
+midnight. On home-server no cycle did on Dec 13-14 (23:20-23:46, then
+00:16-00:32), so nothing published. `dag_state.json` now keeps
+`first_cycle_day`; until the first publish, the fetcher publishes on the
+first cycle of a later day. The dashboard's Publish failures box counts the
+heartbeat's failed publishing line, once per failed publish.
