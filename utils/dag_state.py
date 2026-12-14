@@ -21,13 +21,11 @@ class DagState(BaseModel):
     # "done" is shorter than the DAG, the DAG was cut.
     dag: Optional[str] = None
     done: List[str] = []
-    # The day the final operations last finished without a failure. It
-    # replaces the in-memory last-run time, so a restart around midnight
-    # still runs the day's publish.
+    # The day the data on disk started: stamped on the first cycle of a fresh
+    # install, then replaced with the day of each publish that finished
+    # without a failure. The first cycle of any later day publishes. Kept on
+    # disk, so a restart around midnight still runs the day's publish.
     final_day: Optional[datetime.date] = None
-    # The day of the first cycle on this machine, kept until the first
-    # publish. A fresh install publishes on the first cycle of a later day.
-    first_cycle_day: Optional[datetime.date] = None
 
     def was_cut(self) -> bool:
         """True when the DAG stopped before all its operations ended."""
@@ -69,13 +67,3 @@ class DagStateFile(StateFile[DagState]):
     def record_final_day(self, day: datetime.date) -> None:
         """Record that the final operations finished on ``day``."""
         self.write(self._state().model_copy(update={"final_day": day}))
-
-    def first_cycle_day(self) -> Optional[datetime.date]:
-        """The day of the first cycle on this machine, or None."""
-        return self._state().first_cycle_day
-
-    def record_first_cycle_day(self, day: datetime.date) -> None:
-        """Record the day of the first cycle, unless one is recorded."""
-        state = self._state()
-        if state.first_cycle_day is None:
-            self.write(state.model_copy(update={"first_cycle_day": day}))

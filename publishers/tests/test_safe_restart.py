@@ -142,6 +142,14 @@ def test_fresh_install_waits_for_midnight(publisher):
     assert not publisher._should_execute_final_operations("EOD")
 
 
+def test_fresh_install_stamps_the_first_cycle_day(publisher):
+    _set_now(publisher, TODAY)
+    publisher.last_execution_time = TODAY
+    publisher._should_execute_final_operations("EOD")
+
+    assert DagStateFile(publisher.app_folder).final_day() == TODAY.date()
+
+
 def test_fresh_install_publishes_on_the_first_cycle_of_the_next_day(publisher):
     # Last cycle of the first day ends before midnight: no publish
     _set_now(publisher, TODAY.replace(hour=23, minute=46))
@@ -156,7 +164,7 @@ def test_fresh_install_publishes_on_the_first_cycle_of_the_next_day(publisher):
     assert publisher._should_execute_final_operations("EOD")
 
 
-def test_fresh_install_keeps_its_first_day_across_a_restart(publisher):
+def test_fresh_install_keeps_its_stamp_across_a_restart(publisher):
     _set_now(publisher, TODAY)
     publisher.last_execution_time = TODAY
     assert not publisher._should_execute_final_operations("EOD")
@@ -171,16 +179,6 @@ def test_fresh_install_keeps_its_first_day_across_a_restart(publisher):
     _set_now(restarted, tomorrow.replace(hour=0, minute=40))
     restarted.last_execution_time = tomorrow.replace(hour=0, minute=10)
     assert restarted._should_execute_final_operations("EOD")
-
-
-def test_published_once_ignores_the_first_cycle_day(publisher):
-    state = DagStateFile(publisher.app_folder)
-    state.record_first_cycle_day(YESTERDAY.date())
-    state.record_final_day(TODAY.date())
-    _set_now(publisher, TODAY)
-    publisher.last_execution_time = TODAY
-
-    assert not publisher._should_execute_final_operations("EOD")
 
 
 def test_failed_final_operations_leave_the_day_unrecorded(publisher):

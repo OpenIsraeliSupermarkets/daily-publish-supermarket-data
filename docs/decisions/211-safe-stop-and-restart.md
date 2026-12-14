@@ -38,7 +38,8 @@ A kill after the Kaggle upload returned but before `uploaded` is written (millis
 With no `final_day` yet, the EOD rule compared the start of the cycle that
 had just ended with the clock, so it fired only when one cycle ran across
 midnight. On home-server no cycle did on Dec 13-14 (23:20-23:46, then
-00:16-00:32), so nothing published. `dag_state.json` now keeps
-`first_cycle_day`; until the first publish, the fetcher publishes on the
-first cycle of a later day. The dashboard's Publish failures box counts the
+00:16-00:32), so nothing published. A fresh install now stamps `final_day` with the day of its first cycle;
+the first cycle of any later day publishes, and each finished publish
+replaces the stamp (a failed one leaves it, so the next cycle retries). One
+date, kept in `dag_state.json`, so it survives restarts. The dashboard's Publish failures box counts the
 heartbeat's failed publishing line, once per failed publish.

@@ -79,21 +79,16 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
     def _should_execute_final_operations(self, should_execute_final_operations):
         """Return True if the repeat condition is met"""
         if should_execute_final_operations == "EOD":
-            # Once the final operations finished on some day, run them on the
-            # first iteration of any later day, even after a restart (#211).
+            # Publish on the first cycle of a day later than the stamp, even
+            # after a restart (#211). A fresh install stamps the day of its
+            # first cycle, so a deploy at noon waits for midnight instead of
+            # publishing half a day. A publish that finishes replaces the
+            # stamp; a failed one leaves it, so the next cycle tries again.
             final_day = self.dag_state.final_day()
-            if final_day is not None:
-                return final_day < self._now().date()
-            # Never finished (a fresh install): publish on the first cycle of
-            # a day after the first cycle here, so a deploy at noon doesn't
-            # publish half a day. The day is kept on disk: comparing with the
-            # start of the cycle that just ended only fired when one cycle
-            # ran across midnight, which most nights none does.
-            first_day = self.dag_state.first_cycle_day()
-            if first_day is None:
-                first_day = (self.last_execution_time or self._now()).date()
-                self.dag_state.record_first_cycle_day(first_day)
-            return first_day < self._now().date()
+            if final_day is None:
+                final_day = (self.last_execution_time or self._now()).date()
+                self.dag_state.record_final_day(final_day)
+            return final_day < self._now().date()
         elif should_execute_final_operations == "ONCE":
             return self.last_execution_time is not None
         elif isinstance(should_execute_final_operations, int):
