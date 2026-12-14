@@ -26,6 +26,11 @@ class DagState(BaseModel):
     # without a failure. The first cycle of any later day publishes. Kept on
     # disk, so a restart around midnight still runs the day's publish.
     final_day: Optional[datetime.date] = None
+    # The unpublished day whose catch-up scrape finished. The first cycle
+    # after midnight scrapes the stamped day once more, for the files a chain
+    # posted late; after that, scraping follows the clock even while the
+    # publish of that day is retried.
+    caught_up_day: Optional[datetime.date] = None
 
     def was_cut(self) -> bool:
         """True when the DAG stopped before all its operations ended."""
@@ -67,3 +72,11 @@ class DagStateFile(StateFile[DagState]):
     def record_final_day(self, day: datetime.date) -> None:
         """Record that the final operations finished on ``day``."""
         self.write(self._state().model_copy(update={"final_day": day}))
+
+    def caught_up_day(self) -> Optional[datetime.date]:
+        """The unpublished day whose catch-up scrape finished, or None."""
+        return self._state().caught_up_day
+
+    def record_caught_up_day(self, day: datetime.date) -> None:
+        """Record that the catch-up scrape of ``day`` finished."""
+        self.write(self._state().model_copy(update={"caught_up_day": day}))

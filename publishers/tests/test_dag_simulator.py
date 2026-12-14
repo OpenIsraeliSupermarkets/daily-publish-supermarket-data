@@ -79,9 +79,7 @@ class TestSupermarketDataPublisher:
         # One clock read per run of the operations (its start): a run every
         # hour from midnight. The publish waits for the first run that
         # starts on the next day (the 25th, at 00:00), then runs once.
-        current_time = [
-            fixed_datetime + datetime.timedelta(hours=i) for i in range(30)
-        ]
+        current_time = [fixed_datetime + datetime.timedelta(hours=i) for i in range(30)]
 
         def get_time():
             return current_time.pop(0)

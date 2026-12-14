@@ -297,3 +297,87 @@ def test_one_publish_per_day(publisher):
     _set_now(publisher, tomorrow.replace(hour=2, minute=5))
     publisher.last_execution_time = tomorrow.replace(hour=1, minute=40)
     assert not publisher._should_execute_final_operations("EOD")
+
+
+# -- the scrape day: the stamped day while its publish waits -------------------
+
+
+USUAL = datetime.datetime(2026, 12, 6, 9, 0)
+
+
+def _usual_scrape_day():
+    return patch(
+        "publishers.dag_publisher.SupermarketDataPublisherInterface._scrape_day",
+        return_value=USUAL,
+    )
+
+
+def test_first_cycle_after_midnight_catches_up_the_stamped_day(publisher):
+    # Started at 01:30: one hour back is already today, but yesterday is
+    # unpublished and not caught up, so the scraper asks for yesterday
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
+    publisher.last_execution_time = TODAY.replace(hour=1, minute=30)
+
+    assert publisher._scrape_day().date() == YESTERDAY.date()
+
+
+def test_catch_up_scrape_happens_once_then_follows_the_clock(publisher):
+    # The catch-up scrape finished, the publish failed: the next cycles
+    # scrape today while the publish of yesterday is retried
+    state = DagStateFile(publisher.app_folder)
+    state.record_final_day(YESTERDAY.date())
+    publisher.last_execution_time = TODAY.replace(hour=1, minute=30)
+
+    with patch(
+        "publishers.dag_publisher.SupermarketDataPublisherInterface._execute_scraping"
+    ):
+        publisher._execute_scraping()
+
+    assert state.caught_up_day() == YESTERDAY.date()
+    assert state.final_day() == YESTERDAY.date()
+    publisher.last_execution_time = TODAY.replace(hour=2, minute=30)
+    with _usual_scrape_day():
+        assert publisher._scrape_day() == USUAL
+
+
+def test_a_failed_catch_up_scrape_is_tried_again(publisher):
+    state = DagStateFile(publisher.app_folder)
+    state.record_final_day(YESTERDAY.date())
+    publisher.last_execution_time = TODAY.replace(hour=1, minute=30)
+
+    with patch(
+        "publishers.dag_publisher.SupermarketDataPublisherInterface._execute_scraping",
+        side_effect=RuntimeError("scrape failed"),
+    ):
+        with pytest.raises(RuntimeError):
+            publisher._execute_scraping()
+
+    assert state.caught_up_day() is None
+    assert publisher._scrape_day().date() == YESTERDAY.date()
+
+
+def test_the_next_unpublished_day_gets_its_own_catch_up(publisher):
+    # Yesterday was caught up and published today; tomorrow, today is owed
+    # its own catch-up
+    state = DagStateFile(publisher.app_folder)
+    state.record_caught_up_day(YESTERDAY.date())
+    state.record_final_day(TODAY.date())
+    publisher.last_execution_time = TODAY + datetime.timedelta(days=1)
+
+    assert publisher._scrape_day().date() == TODAY.date()
+
+
+def test_published_day_scrapes_as_before(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(TODAY.date())
+    publisher.last_execution_time = TODAY
+
+    with _usual_scrape_day():
+        assert publisher._scrape_day() == USUAL
+
+
+def test_given_day_wins_over_the_stamp(publisher):
+    DagStateFile(publisher.app_folder).record_final_day(YESTERDAY.date())
+    publisher.last_execution_time = TODAY
+    publisher.when_date = datetime.datetime(2026, 11, 1, 12, 0)
+
+    assert publisher._scrape_day() == publisher.when_date
