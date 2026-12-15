@@ -89,6 +89,13 @@ jobs:
   # ---- 1. The data-fetcher ----------------------------------------------
   fetcher:
     needs: target
+    # actions: read, to see whether a newer release is waiting (step 3a).
+    # Callers (release.yml, manual_clean.yml) grant it.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      superseded: ${{ steps.wait.outputs.superseded }}
     runs-on:
       - self-hosted
       - production
@@ -163,14 +170,26 @@ jobs:
       # (scripts/fetcher_between_cycles.py). Checks every 30 s. After
       # DEPLOY_CYCLE_WAIT_MINUTES it stops the fetcher anyway, with a warning;
       # the next start then reports the cut operation.
+      # A deploy ends here, superseded, when a newer run of the same workflow
+      # (a later release) is waiting: it stops nothing, and the newer run
+      # deploys the latest version (scripts/newer_run_pending.py). So
+      # releases merged during a wait never queue up to deploy one by one.
       - name: Wait for the fetcher to finish its cycle
+        id: wait
         if: needs.target.outputs.wait_for_cycle != 'false'
         env:
           WAIT_MINUTES: ${{ vars.DEPLOY_CYCLE_WAIT_MINUTES || '240' }}
+          ACTION: ${{ needs.target.outputs.action }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
           last=""
           while true; do
+            if [ "$ACTION" = "deploy" ] && newer=$(python3 scripts/newer_run_pending.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"); then
+              echo "::notice::Superseded: $newer. Not deploying $IMAGE_TAG; the newer run deploys the latest version."
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [ "$(docker inspect -f '{{.State.Running}}' data-fetcher 2>/dev/null)" != "true" ]; then
               echo "No fetcher running"; exit 0
             fi
@@ -190,6 +209,7 @@ jobs:
       # Step 3: stop. Docker sends SIGTERM and the fetcher exits at once; the
       # next start resumes the step it was in from that step's progress (#211).
       - name: Stop the running fetcher safely
+        if: steps.wait.outputs.superseded != 'true'
         run: |
           if [ "$(docker inspect -f '{{.State.Running}}' data-fetcher 2>/dev/null)" = "true" ]; then
             echo "Current operation: $(python3 -c "import json;print(json.load(open('$APP_DATA_PATH/heartbeat.json')).get('current_operation'))" 2>/dev/null || echo unknown)"
@@ -203,20 +223,20 @@ jobs:
       # once in its place, then go on to start it again. No restart policy, so
       # it exits when done; a failed clean fails the job before the restart.
       - name: Clean the dumps and all source data once
-        if: needs.target.outputs.action == 'clean'
+        if: needs.target.outputs.action == 'clean' && steps.wait.outputs.superseded != 'true'
         run: |
           OPERATION=clean_dump_files,clean_all_source_data DATA_FETCHER_RESTART=no \
             docker compose up --no-build --no-deps --force-recreate --exit-code-from data_processor data_processor
 
       - name: Make sure the folders exist
-        if: needs.target.outputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop' && steps.wait.outputs.superseded != 'true'
         run: mkdir -p "$APP_DATA_PATH"
 
       # Step 3c: production no longer runs the API or Mongo. Remove their old
       # containers if they are still there. Mongo's data folder on the machine
       # is not touched.
       - name: Remove the old API and Mongo containers
-        if: needs.target.outputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop' && steps.wait.outputs.superseded != 'true'
         run: |
           for c in raw-data-api raw-data-mongodb; do
             if docker inspect "$c" >/dev/null 2>&1; then
@@ -227,13 +247,13 @@ jobs:
 
       # Step 4: start the release in persist mode.
       - name: Start the fetcher
-        if: needs.target.outputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop' && steps.wait.outputs.superseded != 'true'
         run: docker compose up -d --no-build --no-deps --force-recreate data_processor
 
       # Step 5: it must report healthy within 10 minutes, or the previous
       # release goes back and this job fails.
       - name: Check it is healthy, roll back if not
-        if: needs.target.outputs.action != 'stop'
+        if: needs.target.outputs.action != 'stop' && steps.wait.outputs.superseded != 'true'
         run: |
           for i in $(seq 1 60); do
             state=$(docker inspect -f '{{.State.Health.Status}}' data-fetcher 2>/dev/null || echo missing)
@@ -254,7 +274,7 @@ jobs:
       # Grafana Cloud (#213), labelled env=production and host=<runner name>.
       # The deploy fails if Alloy does not run or Grafana Cloud refuses it.
       - name: Start Alloy and check it sends
-        if: needs.target.outputs.action == 'deploy'
+        if: needs.target.outputs.action == 'deploy' && steps.wait.outputs.superseded != 'true'
         env:
           GRAFANA_CLOUD_PROMETHEUS_URL: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_URL }}
           GRAFANA_CLOUD_PROMETHEUS_USER: ${{ secrets.GRAFANA_CLOUD_PROMETHEUS_USER }}
@@ -281,7 +301,7 @@ jobs:
   # A failure here marks the deploy red; nothing is rolled back.
   settle:
     needs: [target, fetcher]
-    if: needs.target.outputs.action == 'deploy'
+    if: needs.target.outputs.action == 'deploy' && needs.fetcher.outputs.superseded != 'true'
     runs-on:
       - self-hosted
       - production
