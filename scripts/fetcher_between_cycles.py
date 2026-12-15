@@ -12,6 +12,8 @@ from before the mark exits 0 when no operation runs. Prints why. Standard librar
     python3 scripts/fetcher_between_cycles.py app_data/heartbeat.json
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import sys

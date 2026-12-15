@@ -492,6 +492,8 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         # only the thread, and a hung process may hold locks a clean exit waits on.
         self.exit_process = exit_process
         self.started_at = datetime.now().astimezone()
+        # The image tag this process runs; docker-compose.yml sets FETCHER_VERSION
+        self.version = os.environ.get("FETCHER_VERSION") or "unknown"
 
     def idle_seconds(self) -> float:
         """Seconds since the last progress. When the heartbeat can't be read,
@@ -595,6 +597,7 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
                 running=running,
                 running_entry=running_entry,
                 last_start=last_start,
+                version=self.version,
             )
             path = os.path.join(
                 os.path.dirname(self.health_status_path), HEALTH_METRICS_FILE
@@ -728,6 +731,7 @@ def health_metrics_text(
     running: Optional[str] = None,
     running_entry: Optional[Dict] = None,
     last_start: Optional[Dict] = None,
+    version: Optional[str] = None,
 ) -> str:
     """The health monitor's verdict as Prometheus text, for Alloy.
 
@@ -748,6 +752,8 @@ def health_metrics_text(
       heartbeat has `last_start` (see HeartbeatManager.reset).
     - fetcher_last_start_cut_operation{operation, task}: 1 for the operation
       the previous process was cut in; absent after a clean start.
+    - fetcher_build_info{version}: 1, labeled with the version (image tag) this
+      process runs, from FETCHER_VERSION.
     """
     lines = [
         "# HELP fetcher_healthy 1 when the data-fetcher's last health check passed.",
@@ -817,6 +823,12 @@ def health_metrics_text(
                 f'{{operation="{_label(running)}",task="{_label(operation_task(running))}"}}'
                 f" {started:.0f}",
             ]
+    if version:
+        lines += [
+            "# HELP fetcher_build_info 1, labeled with the version the data-fetcher runs.",
+            "# TYPE fetcher_build_info gauge",
+            f'fetcher_build_info{{version="{_label(version)}"}} 1',
+        ]
     if isinstance(last_start, dict):
         cut = last_start_cut_operation({"last_start": last_start})
         lines += [
