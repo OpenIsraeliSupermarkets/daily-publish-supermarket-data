@@ -480,3 +480,23 @@ def test_the_last_start_stays_clean_or_cut_until_the_next_start(tmp_path):
 def test_without_a_last_start_there_is_no_clean_metric():
     text = health_metrics_text(True, 0, 0, {})
     assert "fetcher_last_start" not in text
+
+
+def test_the_metrics_name_the_running_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("FETCHER_VERSION", "v0.0.56")
+    _start_after(tmp_path)
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    assert 'fetcher_build_info{version="v0.0.56"} 1\n' in _metrics(tmp_path)
+
+
+def test_without_a_version_variable_the_version_reads_unknown(tmp_path, monkeypatch):
+    monkeypatch.delenv("FETCHER_VERSION", raising=False)
+    _start_after(tmp_path)
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    assert 'fetcher_build_info{version="unknown"} 1\n' in _metrics(tmp_path)

@@ -215,6 +215,14 @@ DASHBOARD_PANELS = [
         "legend": "{{operation}}",
     },
     {
+        # One line per version the fetcher ran; the legend names it
+        # (FETCHER_VERSION, the image tag docker-compose.yml sets).
+        "title": "Running version",
+        "query": f"max by (version) (fetcher_build_info{{{PRODUCTION}}})",
+        "unit": "short",
+        "legend": "{{version}}",
+    },
+    {
         # 0 when the fetcher's previous process was stopped in the middle of an
         # operation (a deploy that did not wait, a crash, a stall exit); the
         # next panel names the operation. Kept until the next start.
