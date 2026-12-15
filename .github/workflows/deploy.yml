@@ -185,7 +185,7 @@ jobs:
           deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
           last=""
           while true; do
-            if [ "$ACTION" = "deploy" ] && newer=$(python3 scripts/newer_run_pending.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"); then
+            if [ "$ACTION" = "deploy" ] && newer=$(timeout 60 python3 scripts/newer_run_pending.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"); then
               echo "::notice::Superseded: $newer. Not deploying $IMAGE_TAG; the newer run deploys the latest version."
               echo "superseded=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -193,7 +193,7 @@ jobs:
             if [ "$(docker inspect -f '{{.State.Running}}' data-fetcher 2>/dev/null)" != "true" ]; then
               echo "No fetcher running"; exit 0
             fi
-            if why=$(python3 scripts/fetcher_between_cycles.py "$APP_DATA_PATH/heartbeat.json"); then
+            if why=$(timeout 60 python3 scripts/fetcher_between_cycles.py "$APP_DATA_PATH/heartbeat.json" 2>&1); then
               echo "$(date +%H:%M:%S) between cycles: $why"; exit 0
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then

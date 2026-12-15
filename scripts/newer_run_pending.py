@@ -13,6 +13,8 @@ the machine, not in the image.
     GH_TOKEN=... python3 scripts/newer_run_pending.py OWNER/REPO RUN_ID
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
