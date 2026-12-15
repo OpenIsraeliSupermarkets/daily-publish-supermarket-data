@@ -381,3 +381,37 @@ def test_given_day_wins_over_the_stamp(publisher):
     publisher.when_date = datetime.datetime(2026, 11, 1, 12, 0)
 
     assert publisher._scrape_day() == publisher.when_date
+
+
+# -- the wait between cycles is marked, for a deploy that waits for it -------
+
+
+def test_the_loop_marks_the_wait_between_cycles(publisher):
+    import json
+    import os
+    import time
+
+    _stub_operations(publisher)
+    publisher._now = lambda: TODAY
+    DagStateFile(publisher.app_folder).record_final_day(TODAY.date())
+    seen = []
+
+    def sleep(seconds):
+        with open(
+            os.path.join(publisher.app_folder, "heartbeat.json"), encoding="utf-8"
+        ) as f:
+            seen.append(json.load(f))
+        raise Killed()
+
+    with patch("publishers.dag_simulator.time.sleep", side_effect=sleep):
+        with pytest.raises(Killed):
+            publisher.run(
+                operations="scraping,converting",
+                final_operations="publishing",
+                second_to_wait_between_opreation=600,
+                should_execute_final_operations="EOD",
+                should_stop_dag="NEVER",
+            )
+
+    assert seen[0]["current_operation"] is None
+    assert seen[0]["waiting_until"] > time.time() + 590

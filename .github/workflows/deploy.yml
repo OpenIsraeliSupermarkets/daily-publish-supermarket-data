@@ -16,7 +16,8 @@ name: Deploy
 # (default tag: VERSION on main).
 #
 # What it does:
-#   action=deploy  1. fetcher: stop the running fetcher, remove the old API and
+#   action=deploy  1. fetcher: wait until the running fetcher is between
+#                     cycles, stop it, remove the old API and
 #                     Mongo containers if any are left, start the release in
 #                     persist mode (#214), check it is healthy, roll back if
 #                     not, start Alloy and check it sends
@@ -27,9 +28,13 @@ name: Deploy
 #                  start it again (called by manual_clean.yml)
 #
 # In persist mode the fetcher scrapes and converts every 30 minutes, and
-# publishes to Kaggle once a day after midnight. A stop is safe at any moment:
-# the fetcher exits at once, and the next start resumes the step it was in
-# from that step's own progress (#211).
+# publishes to Kaggle once a day after midnight. Every action first waits
+# until the fetcher is in the wait between cycles, so the stop cuts no
+# operation (Sefi, 2026-12-15): a cut scrape loses the files a chain replaces
+# before the next one. The wait is capped (DEPLOY_CYCLE_WAIT_MINUTES, default
+# 240) and skipped with wait_for_cycle=false; a stop then is still safe, as
+# the next start resumes the step it was in from that step's own progress
+# (#211), and reports the cut operation (fetcher_last_start_clean).
 on:
   workflow_dispatch:
     inputs:
@@ -42,6 +47,10 @@ on:
         description: "Release tag to deploy, e.g. v1.2.3 (default: VERSION on main)"
         type: string
         default: ""
+      wait_for_cycle:
+        description: "Wait until the fetcher is between cycles before stopping it"
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       tag:
@@ -50,6 +59,9 @@ on:
       action:
         type: string
         default: deploy
+      wait_for_cycle:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -66,11 +78,13 @@ jobs:
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
       action: ${{ steps.pick.outputs.action }}
+      wait_for_cycle: ${{ steps.pick.outputs.wait_for_cycle }}
     steps:
       - id: pick
         run: |
           echo "tag=${{ inputs.tag }}" >> $GITHUB_OUTPUT
           echo "action=${{ inputs.action || 'deploy' }}" >> $GITHUB_OUTPUT
+          echo "wait_for_cycle=${{ inputs.wait_for_cycle }}" >> $GITHUB_OUTPUT
 
   # ---- 1. The data-fetcher ----------------------------------------------
   fetcher:
@@ -78,9 +92,11 @@ jobs:
     runs-on:
       - self-hosted
       - production
-    # Get the image (pull up to 10 min), stop (2 min), start and wait for healthy (10 min),
-    # and a roll back if it is not.
-    timeout-minutes: 40
+    # Get the image (pull up to 10 min), wait for the wait between cycles (up
+    # to DEPLOY_CYCLE_WAIT_MINUTES, default 240), stop (2 min), start and wait
+    # for healthy (10 min), and a roll back if it is not. Raise this with the
+    # variable.
+    timeout-minutes: 290
     steps:
       - uses: actions/checkout@v4
 
@@ -141,6 +157,35 @@ jobs:
             echo "Image not available yet, retrying in 60s ($i/10)"; sleep 60
           done
           exit 1
+
+      # Step 3a: wait until the fetcher is between cycles: it marks the wait
+      # in heartbeat.json and removes the mark when the next operation starts
+      # (scripts/fetcher_between_cycles.py). Checks every 30 s. After
+      # DEPLOY_CYCLE_WAIT_MINUTES it stops the fetcher anyway, with a warning;
+      # the next start then reports the cut operation.
+      - name: Wait for the fetcher to finish its cycle
+        if: needs.target.outputs.wait_for_cycle != 'false'
+        env:
+          WAIT_MINUTES: ${{ vars.DEPLOY_CYCLE_WAIT_MINUTES || '240' }}
+        run: |
+          deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          last=""
+          while true; do
+            if [ "$(docker inspect -f '{{.State.Running}}' data-fetcher 2>/dev/null)" != "true" ]; then
+              echo "No fetcher running"; exit 0
+            fi
+            if why=$(python3 scripts/fetcher_between_cycles.py "$APP_DATA_PATH/heartbeat.json"); then
+              echo "$(date +%H:%M:%S) between cycles: $why"; exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::warning::The fetcher did not reach the wait between cycles in $WAIT_MINUTES minutes ($why). Stopping it anyway; the next start reports the cut operation."
+              exit 0
+            fi
+            # Print only changes, not a line every 30 s.
+            if [ "$why" != "$last" ]; then echo "$(date +%H:%M:%S) not yet: $why"; fi
+            last="$why"
+            sleep 30
+          done
 
       # Step 3: stop. Docker sends SIGTERM and the fetcher exits at once; the
       # next start resumes the step it was in from that step's progress (#211).

@@ -28,6 +28,11 @@ HEALTH_STATUS_MAX_AGE_SECONDS = 300
 # The version the fetcher last started with, so a start can tell a deploy (a
 # new version) from a restart of the same one. Read by log_fetcher_start.
 FETCHER_VERSION_FILE = "fetcher_version.txt"
+# heartbeat.json key: when the wait between cycles ends (Unix seconds), set
+# while the fetcher waits and removed when an operation starts. A deploy waits
+# for it before it stops the fetcher, so no operation is cut
+# (scripts/fetcher_between_cycles.py).
+WAITING_UNTIL = "waiting_until"
 # The task each operation belongs to, for the dashboard's "Current job" chart
 # (observability/grafana/monitoring.py). Others keep their own name.
 OPERATION_TASKS = {
@@ -150,8 +155,14 @@ class HeartbeatManager:
         `last_success` is kept: when each operation last ended well, in any
         process, so Grafana's "no publish for 26 hours" alert survives a
         restart (fetcher_operation_last_success_timestamp_seconds).
+
+        `last_start` says whether the previous process was cut: the operation
+        it was running when it stopped, or None when it stopped between
+        operations (a clean restart). Kept until the next start, for the
+        fetcher_last_start_* metrics.
         """
-        last_success = self._read_heartbeat().get("last_success", {})
+        previous = self._read_heartbeat()
+        last_success = previous.get("last_success", {})
         self._write_heartbeat(
             {
                 "last_update": datetime.now().isoformat(),
@@ -160,6 +171,10 @@ class HeartbeatManager:
                 "last_success": (
                     last_success if isinstance(last_success, dict) else {}
                 ),
+                "last_start": {
+                    "started_at": datetime.now().isoformat(),
+                    "cut_operation": previous.get("current_operation") or None,
+                },
             }
         )
 
@@ -173,6 +188,7 @@ class HeartbeatManager:
         data = self._read_heartbeat()
         data["last_update"] = datetime.now().isoformat()
         data["current_operation"] = operation
+        data.pop(WAITING_UNTIL, None)
 
         if "operations" not in data:
             data["operations"] = {}
@@ -256,11 +272,22 @@ class HeartbeatManager:
         data["last_update"] = datetime.now().isoformat()
         self._write_heartbeat(data)
 
+    def start_waiting(self, seconds: float):
+        """Mark the wait between cycles: no operation runs until
+        ``waiting_until``. The next start_operation removes the mark."""
+        data = self._read_heartbeat()
+        data["last_update"] = datetime.now().isoformat()
+        data["current_operation"] = None
+        data[WAITING_UNTIL] = time.time() + seconds
+        self._write_heartbeat(data)
+
     def log_fetcher_start(self, version: str) -> str:
         """Log the fetcher's start with its version, for the deploy marks on
         the dashboard's "Current job" (observability/grafana/monitoring.py).
         kind is Deploy when the version differs from the last start's, Restart
-        when it is the same. Returns the kind."""
+        when it is the same. clean is false when the previous process was cut
+        in the middle of an operation, named by cut (see reset). Returns the
+        kind."""
         path = os.path.join(os.path.dirname(self.heartbeat_path), FETCHER_VERSION_FILE)
         previous = None
         try:
@@ -269,10 +296,16 @@ class HeartbeatManager:
         except OSError:
             pass
         kind = "Restart" if previous == version else "Deploy"
-        Logger.info(
+        cut = last_start_cut_operation(self._read_heartbeat())
+        message = (
             f"Heartbeat: Fetcher started kind={kind} version={version} "
-            f"previous={previous or 'none'}"
+            f"previous={previous or 'none'} clean={'false' if cut else 'true'} "
+            f"cut={cut or 'none'}"
         )
+        if cut:
+            Logger.warning(message)
+        else:
+            Logger.info(message)
         tmp_path = path + ".tmp"
         try:
             with open(tmp_path, "w", encoding="utf-8") as f:
@@ -546,9 +579,11 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
             operations = heartbeat.get("operations", {}) or {}
             last_success = heartbeat.get("last_success", {}) or {}
             running, running_entry = running_operation(heartbeat)
+            last_start = heartbeat.get("last_start")
         except Exception:  # pylint: disable=broad-exception-caught
             operations, last_success = {}, {}
             running, running_entry = None, {}
+            last_start = None
         try:
             text = health_metrics_text(
                 healthy,
@@ -559,6 +594,7 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
                 process_started=self.started_at.timestamp(),
                 running=running,
                 running_entry=running_entry,
+                last_start=last_start,
             )
             path = os.path.join(
                 os.path.dirname(self.health_status_path), HEALTH_METRICS_FILE
@@ -655,6 +691,16 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         return report["healthy"], report["message"]
 
 
+def last_start_cut_operation(heartbeat: Dict) -> Optional[str]:
+    """The operation the previous process was cut in, or None when its stop
+    was clean (between operations, or no earlier process)."""
+    last_start = heartbeat.get("last_start")
+    if not isinstance(last_start, dict):
+        return None
+    cut = last_start.get("cut_operation")
+    return str(cut) if cut else None
+
+
 def running_operation(heartbeat: Dict) -> tuple[Optional[str], Dict]:
     """The heartbeat's current operation and its entry, when it is running;
     otherwise (None, {})."""
@@ -681,6 +727,7 @@ def health_metrics_text(
     process_started: Optional[float] = None,
     running: Optional[str] = None,
     running_entry: Optional[Dict] = None,
+    last_start: Optional[Dict] = None,
 ) -> str:
     """The health monitor's verdict as Prometheus text, for Alloy.
 
@@ -696,6 +743,11 @@ def health_metrics_text(
       started, for the dashboard's "Fetcher up for".
     - fetcher_running_operation_started_timestamp_seconds{operation, task}: when
       the operation running now started, only while one runs ("Running now").
+    - fetcher_last_start_clean: 1 when the previous process stopped between
+      operations, 0 when it was cut in the middle of one. Only when the
+      heartbeat has `last_start` (see HeartbeatManager.reset).
+    - fetcher_last_start_cut_operation{operation, task}: 1 for the operation
+      the previous process was cut in; absent after a clean start.
     """
     lines = [
         "# HELP fetcher_healthy 1 when the data-fetcher's last health check passed.",
@@ -764,5 +816,19 @@ def health_metrics_text(
                 "fetcher_running_operation_started_timestamp_seconds"
                 f'{{operation="{_label(running)}",task="{_label(operation_task(running))}"}}'
                 f" {started:.0f}",
+            ]
+    if isinstance(last_start, dict):
+        cut = last_start_cut_operation({"last_start": last_start})
+        lines += [
+            "# HELP fetcher_last_start_clean 1 when the previous data-fetcher process stopped between operations, 0 when it was cut in one.",
+            "# TYPE fetcher_last_start_clean gauge",
+            f"fetcher_last_start_clean {0 if cut else 1}",
+        ]
+        if cut:
+            lines += [
+                "# HELP fetcher_last_start_cut_operation 1 for the operation the previous data-fetcher process was cut in.",
+                "# TYPE fetcher_last_start_cut_operation gauge",
+                "fetcher_last_start_cut_operation"
+                f'{{operation="{_label(cut)}",task="{_label(operation_task(cut))}"}} 1',
             ]
     return "\n".join(lines) + "\n"
