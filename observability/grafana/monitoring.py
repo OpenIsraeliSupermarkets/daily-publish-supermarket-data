@@ -215,6 +215,20 @@ DASHBOARD_PANELS = [
         "legend": "{{operation}}",
     },
     {
+        # 0 when the fetcher's previous process was stopped in the middle of an
+        # operation (a deploy that did not wait, a crash, a stall exit); the
+        # next panel names the operation. Kept until the next start.
+        "title": "Last start clean (1) or cut an operation (0)",
+        "query": f"min(fetcher_last_start_clean{{{PRODUCTION}}})",
+        "unit": "short",
+    },
+    {
+        "title": "Operation the last start cut",
+        "query": f"max by (operation) (fetcher_last_start_cut_operation{{{PRODUCTION}}})",
+        "unit": "short",
+        "legend": "{{operation}}",
+    },
+    {
         "title": "data-fetcher memory (% of limit)",
         "query": (
             f"100 * max(container_memory_working_set_bytes{{{FETCHER_CONTAINER}}})"

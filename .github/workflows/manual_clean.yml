@@ -11,6 +11,10 @@ on:
 
 jobs:
   clean:
+    # deploy.yml's fetcher job asks for actions: read.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/deploy.yml
     with:
       action: clean

@@ -422,3 +422,61 @@ def test_started_operation_logs_task_and_start(tmp_path, monkeypatch):
     assert begun, lines
     assert " task=publish started_at=" in begun[0]
     assert " duration_seconds=0.0" in begun[0]
+
+
+# The last start: clean, or cut in the middle of an operation
+
+
+def _start_after(tmp_path, cut_in=None):
+    """One process runs scraping, then stops in ``cut_in`` (or between
+    operations); a new process starts."""
+    path = os.path.join(tmp_path, "heartbeat.json")
+    manager = HeartbeatManager(path)
+    manager.reset()
+    manager.start_operation("scraping")
+    manager.complete_operation("scraping", success=True)
+    if cut_in:
+        manager.start_operation(cut_in)
+    HeartbeatManager(path).reset()
+
+
+def test_a_start_after_a_cut_names_the_operation_in_the_metrics(tmp_path):
+    _start_after(tmp_path, cut_in="converting")
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert "fetcher_last_start_clean 0\n" in text
+    assert (
+        'fetcher_last_start_cut_operation{operation="converting",task="parser"} 1'
+        in text
+    )
+
+
+def test_a_start_after_a_stop_between_operations_is_clean(tmp_path):
+    _start_after(tmp_path)
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    text = _metrics(tmp_path)
+    assert "fetcher_last_start_clean 1\n" in text
+    assert "fetcher_last_start_cut_operation" not in text
+
+
+def test_the_last_start_stays_clean_or_cut_until_the_next_start(tmp_path):
+    _start_after(tmp_path, cut_in="publishing")
+    manager = HeartbeatManager(os.path.join(tmp_path, "heartbeat.json"))
+    manager.start_operation("publishing")
+    manager.complete_operation("publishing", success=True)
+    monitor, _ = _monitor(tmp_path)
+
+    monitor.check_once()
+
+    assert "fetcher_last_start_clean 0\n" in _metrics(tmp_path)
+
+
+def test_without_a_last_start_there_is_no_clean_metric():
+    text = health_metrics_text(True, 0, 0, {})
+    assert "fetcher_last_start" not in text

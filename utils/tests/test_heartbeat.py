@@ -1,6 +1,7 @@
 """Health is judged by when the status files last changed, not by heartbeat age alone (#129)."""
 
 import json
+import time
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -207,8 +208,66 @@ def test_a_new_version_is_a_deploy_and_the_same_one_a_restart(tmp_path, caplog):
         assert manager.log_fetcher_start("v0.0.48") == "Restart"
         assert manager.log_fetcher_start("v0.0.49") == "Deploy"
     lines = [r.getMessage() for r in caplog.records if "Fetcher started" in r.getMessage()]
-    assert lines[0].endswith("kind=Deploy version=v0.0.48 previous=none")
-    assert lines[2].endswith("kind=Deploy version=v0.0.49 previous=v0.0.48")
+    assert "kind=Deploy version=v0.0.48 previous=none " in lines[0]
+    assert "kind=Deploy version=v0.0.49 previous=v0.0.48 " in lines[2]
+
+
+def test_the_start_line_says_whether_the_last_stop_cut_an_operation(tmp_path, caplog):
+    """A process stopped in the middle of scraping makes the next start say
+    clean=false cut=scraping, as a warning; a stop between operations is
+    clean."""
+    import logging
+
+    path = str(tmp_path / "heartbeat.json")
+    first = HeartbeatManager(path)
+    first.reset()
+    first.start_operation("scraping")
+    # Stopped here; a new process starts.
+    with caplog.at_level(logging.INFO, logger="data-fetcher"):
+        second = HeartbeatManager(path)
+        second.reset()
+        second.log_fetcher_start("v0.0.54")
+        second.start_operation("scraping")
+        second.complete_operation("scraping", success=True)
+        third = HeartbeatManager(path)
+        third.reset()
+        third.log_fetcher_start("v0.0.54")
+    starts = [r for r in caplog.records if "Fetcher started" in r.getMessage()]
+    assert starts[0].getMessage().endswith(" clean=false cut=scraping")
+    assert starts[0].levelno == logging.WARNING
+    assert starts[1].getMessage().endswith(" clean=true cut=none")
+    assert starts[1].levelno == logging.INFO
+
+
+def test_the_wait_between_cycles_is_marked_until_the_next_operation(tmp_path):
+    path = tmp_path / "heartbeat.json"
+    manager = HeartbeatManager(str(path))
+    manager.reset()
+    manager.start_operation("scraping")
+    manager.complete_operation("scraping", success=True)
+
+    manager.start_waiting(600)
+    data = json.loads(path.read_text())
+    assert data["current_operation"] is None
+    assert data["waiting_until"] > time.time() + 590
+
+    manager.start_operation("scraping")
+    assert "waiting_until" not in json.loads(path.read_text())
+
+
+def test_a_stop_in_the_wait_between_cycles_is_clean(tmp_path):
+    path = str(tmp_path / "heartbeat.json")
+    manager = HeartbeatManager(path)
+    manager.reset()
+    manager.start_operation("converting")
+    manager.complete_operation("converting", success=True)
+    manager.start_waiting(600)
+
+    HeartbeatManager(path).reset()
+
+    data = json.loads(open(path, encoding="utf-8").read())
+    assert data["last_start"]["cut_operation"] is None
+    assert "waiting_until" not in data
 
 
 def test_the_two_cleans_are_different_tasks():

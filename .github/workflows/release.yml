@@ -118,6 +118,11 @@ jobs:
   # it was (#211).
   deploy:
     needs: [version, release]
+    # actions: read lets the deploy see a newer release waiting, and end
+    # without deploying this one (deploy.yml step 3a).
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/deploy.yml
     with:
       tag: ${{ needs.version.outputs.tag }}

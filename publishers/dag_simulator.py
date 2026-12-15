@@ -204,10 +204,12 @@ class SupermarketDataPublisher(SupermarketDataPublisherInterface):
                 ):
                     break
 
-                # if not, wait for next run
+                # if not, wait for next run. The mark tells a deploy that no
+                # operation runs now, so it can stop the fetcher cleanly.
                 Logger.info(
                     f"Waiting {second_to_wait_between_opreation} seconds before next run"
                 )
+                self.heartbeat.start_waiting(second_to_wait_between_opreation)
                 time.sleep(second_to_wait_between_opreation)
 
             Logger.info(f"Executing final operations")
