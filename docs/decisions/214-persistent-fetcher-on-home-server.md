@@ -3,7 +3,7 @@
 **Decision (Sefi, 2026-12-03):** GitHub's scheduler kept failing us: the 3-hourly scrape got about 80 of 240 runs, and the 21:17 publish started up to 19.5 h late. Sefi chose to run the fetcher on home-server in its existing persist mode instead of a scheduler, with a safe stop on every release.
 
 - **How it runs** (the `fetcher` job of `Production | Deploy`, `.github/workflows/deploy.yml`):
-  - `OPERATION` empty, `STOP_DAG_CONDITION=NEVER`: loop forever. Each iteration scrapes, converts, updates the API and cleans dump files, then waits 30 minutes.
+  - `OPERATION` empty, `STOP_DAG_CONDITION=NEVER`: loop forever. Each iteration scrapes, converts, updates the API and cleans dump files, then waits 10 minutes (30 until Sefi cut it on 2026-12-15, so Shufersal promo files, which Shufersal replaces every hour, are caught in time).
   - `EXEC_FINAL_OPERATIONS_CONDITION=EOD`: the first iteration after midnight (Israel time) publishes to Kaggle and cleans the source data. The day is kept on disk, so a restart still publishes that day once (#211).
   - One long-running process. A fresh process per iteration (#212) was dropped (Sefi, 2026-12-06): monitoring memory shows first whether it is needed.
   - Logs go to Docker's json-file driver (5 x 50 MB); `LOG_FILE=` turns off the in-container `logging.log`.
