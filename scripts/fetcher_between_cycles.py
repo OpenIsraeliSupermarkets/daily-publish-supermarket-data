@@ -6,8 +6,8 @@ the mark when the next operation starts. deploy.yml runs this before it stops
 the fetcher and stops only when it exits 0.
 
 Exits 0 when the fetcher waits and the wait has at least --margin seconds
-left, so the stop lands before the next cycle starts; 1 otherwise. Prints
-why. Standard library only: it runs on the machine, not in the image.
+left, so the stop lands before the next cycle starts; 1 otherwise. A version
+from before the mark exits 0 when no operation runs. Prints why. Standard library only: it runs on the machine, not in the image.
 
     python3 scripts/fetcher_between_cycles.py app_data/heartbeat.json
 """
@@ -19,10 +19,16 @@ import time
 
 
 def between_cycles(heartbeat: dict, now: float, margin: float) -> tuple[bool, str]:
-    """(True, why) when no operation runs and the wait has margin left."""
+    """(True, why) when no operation runs and the wait has margin left.
+
+    A version from before the mark (no ``last_start`` in its heartbeat) can't
+    say it waits, so for it no running operation is enough.
+    """
     operation = heartbeat.get("current_operation")
     if operation:
         return False, f"running {operation}"
+    if "last_start" not in heartbeat:
+        return True, "no operation runs (this version does not mark the wait)"
     until = heartbeat.get("waiting_until")
     if not isinstance(until, (int, float)):
         return False, "not in the wait between cycles"
