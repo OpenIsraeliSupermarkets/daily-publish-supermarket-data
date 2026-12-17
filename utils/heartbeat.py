@@ -47,10 +47,21 @@ OPERATION_TASKS = {
     "api_update": "mongo",
     "reload_complete_api": "mongo",
 }
+# The steps that write to the short-term database. Their task is named after
+# that database (OUTPUT_DESTINATION), so with Kafka the chart shows "kafka".
+SHORT_TERM_DB_OPERATIONS = ("api_update", "reload_complete_api")
+SHORT_TERM_DB_TASKS = {"kafka": "kafka", "mongo": "mongo"}
 
 
 def operation_task(operation: str) -> str:
-    """The task an operation belongs to: scrape, parser, publish, dump-clean, ..."""
+    """The task an operation belongs to: scrape, parser, publish, dump-clean, ...
+
+    The short-term database steps are named after OUTPUT_DESTINATION: "kafka"
+    when the fetcher sends to Kafka, "mongo" otherwise.
+    """
+    if operation in SHORT_TERM_DB_OPERATIONS:
+        destination = os.environ.get("OUTPUT_DESTINATION", "mongo").strip().lower()
+        return SHORT_TERM_DB_TASKS.get(destination, "mongo")
     return OPERATION_TASKS.get(operation, operation)
 
 

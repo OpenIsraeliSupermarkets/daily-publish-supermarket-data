@@ -132,6 +132,9 @@ def test_current_job_reads_what_the_fetcher_logs():
     assert found.group("task") == "scrape"
     assert found.group("duration_seconds") == "912.0"
     assert set(OPERATION_TASKS.values()) <= set(m.TASK_COLORS)
+    from utils.heartbeat import SHORT_TERM_DB_TASKS
+
+    assert set(SHORT_TERM_DB_TASKS.values()) <= set(m.TASK_COLORS)
 
 
 def test_current_job_keeps_the_running_and_started_lines():
