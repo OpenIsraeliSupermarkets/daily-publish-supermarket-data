@@ -275,3 +275,44 @@ def test_the_two_cleans_are_different_tasks():
 
     assert operation_task("clean_dump_files") == "dump-clean"
     assert operation_task("clean_all_source_data") == "full-clean"
+
+
+def test_the_short_term_db_step_is_named_after_its_destination(monkeypatch):
+    """With OUTPUT_DESTINATION=kafka the step that sends rows shows as kafka."""
+    from utils.heartbeat import operation_task
+
+    monkeypatch.setenv("OUTPUT_DESTINATION", "kafka")
+    assert operation_task("api_update") == "kafka"
+    assert operation_task("reload_complete_api") == "kafka"
+
+    monkeypatch.setenv("OUTPUT_DESTINATION", "mongo")
+    assert operation_task("api_update") == "mongo"
+
+    monkeypatch.delenv("OUTPUT_DESTINATION")
+    assert operation_task("api_update") == "mongo"
+
+    # the other steps keep their names whatever the destination
+    monkeypatch.setenv("OUTPUT_DESTINATION", "kafka")
+    assert operation_task("scraping") == "scrape"
+
+
+def test_kafka_task_is_in_the_completed_line(monkeypatch, tmp_path, caplog):
+    """The completed line carries task=kafka, which the Current job chart reads."""
+    import logging
+
+    from utils.heartbeat import HeartbeatManager
+
+    monkeypatch.setenv("OUTPUT_DESTINATION", "kafka")
+    heartbeat = HeartbeatManager(str(tmp_path / "heartbeat.json"))
+    with caplog.at_level(logging.INFO):
+        heartbeat.start_operation("api_update")
+        heartbeat.complete_operation("api_update", success=True)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(
+        "Started operation 'api_update'" in line and " task=kafka " in line
+        for line in lines
+    ), lines
+    assert any(
+        "Completed operation 'api_update'" in line and " task=kafka " in line
+        for line in lines
+    ), lines

@@ -186,6 +186,7 @@ TASK_COLORS = {
     "dump-clean": "orange",
     "full-clean": "red",
     "mongo": "yellow",
+    "kafka": "yellow",
 }
 
 DASHBOARD_PANELS = [
