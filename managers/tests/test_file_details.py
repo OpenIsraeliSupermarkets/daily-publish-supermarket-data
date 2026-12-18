@@ -5,10 +5,10 @@ libraries."""
 import os
 from unittest.mock import MagicMock
 
+from data_models.raw_schema import file_name_to_file_type_and_chain
 from data_models.file_details import (
     file_details,
     name_parts,
-    split_table_name,
 )
 from managers.cache_manager import CacheState
 from managers.large_file_push_manager import LargeFilePushManager
@@ -25,18 +25,19 @@ DETAILS = {
 }
 
 
-def test_table_name_splits_on_the_longest_file_type():
-    assert split_table_name("price_full_file_shufersal") == (
+def test_output_file_name_gives_file_type_and_chain():
+    assert file_name_to_file_type_and_chain("price_full_file_shufersal.csv") == (
         "PRICE_FULL_FILE",
         "shufersal",
     )
-    assert split_table_name("price_file_shufersal") == ("PRICE_FILE", "shufersal")
-    # a chain name may hold underscores
-    assert split_table_name("promo_full_file_mahsani_ashuk_new_source") == (
-        "PROMO_FULL_FILE",
-        "mahsani_ashuk_new_source",
+    assert file_name_to_file_type_and_chain("price_file_shufersal.csv") == (
+        "PRICE_FILE",
+        "shufersal",
     )
-    assert split_table_name("test_file") == (None, None)
+    assert file_name_to_file_type_and_chain(
+        "promo_full_file_mahsani_ashuk_new_source.csv"
+    ) == ("PROMO_FULL_FILE", "mahsani_ashuk_new_source")
+    assert file_name_to_file_type_and_chain("test_file.csv") == (None, None)
 
 
 def test_file_details_reads_the_name_once():

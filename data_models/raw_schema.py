@@ -413,6 +413,17 @@ def file_name_to_table(filename):
     return filename.split("/")[-1].split(".")[0]
 
 
+def file_name_to_file_type_and_chain(filename):
+    """(file type, chain) of a parser output CSV, named by get_table_name:
+    "price_full_file_shufersal.csv" -> ("PRICE_FULL_FILE", "shufersal").
+    Every file type ends in "_file", so the name splits at the first
+    "_file_". (None, None) when it doesn't."""
+    file_type, sep, chain = file_name_to_table(filename).partition("_file_")
+    if not sep or not chain:
+        return None, None
+    return f"{file_type.upper()}_FILE", chain.lower()
+
+
 def list_all_dynamic_tables(enabled_scrapers: list[str], enabled_file_types: list[str]):
     """Initialize dynamic table models based on parser status file.
 

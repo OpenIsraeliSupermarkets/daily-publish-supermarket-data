@@ -7,34 +7,12 @@ known is left out, never sent as null.
 """
 
 from functools import lru_cache
-from typing import Optional, Tuple
-
-from il_supermarket_scarper import FileTypesFilters
 
 from data_models.raw_schema import FileDetails
 from utils import Logger
 
 # Logged when a source file's name can't be read; Grafana counts these lines.
 UNREADABLE_NAME = "Unreadable source file name:"
-
-
-def _file_type_names() -> Tuple[str, ...]:
-    # Longest first, so "price_full_file_" wins over "price_file_".
-    return tuple(sorted((f.name for f in FileTypesFilters), key=len, reverse=True))
-
-
-def split_table_name(table: str) -> Tuple[Optional[str], Optional[str]]:
-    """(file type, chain) of a table named by raw_schema.get_table_name.
-
-    The chain may hold underscores, so the file type is matched as a prefix.
-    Returns (None, None) when no known file type starts the name.
-    """
-    lower = table.lower()
-    for name in _file_type_names():
-        prefix = name.lower() + "_"
-        if lower.startswith(prefix) and len(lower) > len(prefix):
-            return name, lower[len(prefix) :]
-    return None, None
 
 
 @lru_cache(maxsize=4096)
