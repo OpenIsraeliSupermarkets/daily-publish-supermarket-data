@@ -87,3 +87,17 @@ def table_file_details(table: str, file_name: str) -> Dict[str, str]:
     """file_details for a row of the given table (the Kafka topic)."""
     file_type, chain = split_table_name(table)
     return file_details(file_type, chain, file_name)
+
+
+FILE_DETAILS_PREFIX = "file_details_"
+
+
+def file_details_name(table: str) -> str:
+    """Name of a table's side file in the Kaggle dataset. It ends with the
+    table name, so the packer puts it in the same chain zip as the table's
+    CSV, and it is JSON, so nothing reads it as a data table."""
+    return f"{FILE_DETAILS_PREFIX}{table}.json"
+
+
+def is_file_details_name(file_name: str) -> bool:
+    return file_name.startswith(FILE_DETAILS_PREFIX) and file_name.endswith(".json")

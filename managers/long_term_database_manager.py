@@ -1,9 +1,17 @@
 import os
 import json
+import tempfile
 from utils import Logger
 import shutil
+import pandas as pd
 from remotes import LongTermDatabaseUploader
 from utils import now
+from data_models.file_details import (
+    file_details_name,
+    is_file_details_name,
+    table_file_details,
+)
+from data_models.raw_schema import file_name_to_table
 from managers.quality_indicators import (
     PARSER_QUALITY_FILENAME,
     PIPELINE_HEALTH_FILENAME,
@@ -99,6 +107,56 @@ class LongTermDatasetManager:
                 )
         return descriptions
 
+    @staticmethod
+    def _file_names_in(csv_path: str, chunk_size: int = 100000):
+        """The source file names a parser CSV holds, in order. The CSV is
+        delta-encoded (an empty cell repeats the row above), so only the
+        non-empty file_name cells are read, one column at a time."""
+        header = pd.read_csv(csv_path, nrows=0).columns
+        if "file_name" not in header:
+            return []
+        names = {}
+        for chunk in pd.read_csv(
+            csv_path,
+            usecols=["file_name"],
+            dtype=str,
+            keep_default_na=False,
+            na_values=[""],
+            chunksize=chunk_size,
+        ):
+            for name in chunk["file_name"].dropna():
+                names[name] = None
+        return list(names)
+
+    def _write_file_details(self, target_folder: str) -> int:
+        """Write one side file per table CSV: what each source file's name
+        says (chain, file_type, chain_id, store_number, file_date), keyed by
+        file name, so Kaggle readers never parse names. Returns how many
+        side files were written."""
+        if not os.path.isdir(self.outputs_folder):
+            return 0
+        written = 0
+        for file in sorted(os.listdir(self.outputs_folder)):
+            if not file.endswith(".csv"):
+                continue
+            table = file_name_to_table(file)
+            try:
+                names = self._file_names_in(os.path.join(self.outputs_folder, file))
+            except Exception as e:  # pylint: disable=broad-except
+                Logger.warning(f"No file details for '{file}': {e}")
+                continue
+            if not names:
+                continue
+            details = {name: table_file_details(table, name) for name in names}
+            with open(
+                os.path.join(target_folder, file_details_name(table)),
+                "w",
+                encoding="utf-8",
+            ) as out:
+                json.dump(details, out, ensure_ascii=False)
+            written += 1
+        return written
+
     def compose(self):
         """
         Stage data for upload to the remote database.
@@ -108,6 +166,9 @@ class LongTermDatasetManager:
         one zip per scraper.
         """
         self.remote_database_manager.stage(self.outputs_folder)
+        with tempfile.TemporaryDirectory() as details_folder:
+            if self._write_file_details(details_folder):
+                self.remote_database_manager.stage(details_folder)
         self.remote_database_manager.stage(self.scraping_status_folder)
         self.remote_database_manager.stage(self.converting_status_folder)
         if self.quality_folder and os.path.isdir(self.quality_folder):
@@ -196,6 +257,9 @@ class LongTermDatasetManager:
                 ):
                     continue
 
+                # Side files are rebuilt from the CSVs on the next compose.
+                if is_file_details_name(file):
+                    continue
                 if file.endswith(".csv") or file == "parser-status.json":
                     self.remote_database_manager.unstage(file, self.outputs_folder)
                 else:

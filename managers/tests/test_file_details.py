@@ -2,10 +2,18 @@
 so downstream services never parse file names or import the scraper/parser
 libraries."""
 
+import json
 import os
 from unittest.mock import MagicMock
 
-from data_models.file_details import file_details, name_parts, split_table_name
+from data_models.file_details import (
+    file_details,
+    is_file_details_name,
+    name_parts,
+    split_table_name,
+)
+from managers.long_term_database_manager import LongTermDatasetManager
+from remotes.long_term.packer import StagedDatasetPacker
 from managers.cache_manager import CacheState
 from managers.large_file_push_manager import LargeFilePushManager
 from managers.short_term_database_manager import ShortTermDBDatasetManager
@@ -116,3 +124,47 @@ def test_status_row_carries_the_name_parts_next_to_its_envelope():
     assert {k: rows[0][k] for k in DETAILS} == DETAILS
     assert rows[0]["data"] == {"file_name": NAME}
     assert not (set(DETAILS) - {"chain"}) & set(rows[1])
+
+
+def test_kaggle_side_file_lists_each_source_file_once(tmp_path):
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    other = "PriceFull7290027600007-002-202512180300.xml"
+    # delta-encoded: an empty cell repeats the row above
+    (outputs / "price_full_file_shufersal.csv").write_text(
+        "found_folder,file_name,itemcode\n"
+        f"dumps/Shufersal,{NAME},1\n"
+        ",,2\n"
+        f"dumps/Shufersal,{other},3\n"
+    )
+    (outputs / "not_a_table.csv").write_text("something\n1\n")
+    manager = LongTermDatasetManager(
+        outputs_folder=str(outputs),
+        long_term_db_target=MagicMock(),
+        scraping_status_folder=str(tmp_path / "s"),
+        converting_status_folder=str(tmp_path / "c"),
+    )
+    target = tmp_path / "details"
+    target.mkdir()
+
+    assert manager._write_file_details(str(target)) == 1
+    assert os.listdir(target) == ["file_details_price_full_file_shufersal.json"]
+    details = json.loads(
+        (target / "file_details_price_full_file_shufersal.json").read_text()
+    )
+    assert details == {
+        NAME: DETAILS,
+        other: {**DETAILS, "store_number": "002"},
+    }
+
+
+def test_side_file_packs_into_its_chain_zip():
+    groups = StagedDatasetPacker().group_files_by_scraper(
+        [
+            "price_full_file_shufersal.csv",
+            "file_details_price_full_file_shufersal.json",
+        ]
+    )
+    assert len(groups) == 1 and "misc" not in groups
+    assert is_file_details_name("file_details_price_full_file_shufersal.json")
+    assert not is_file_details_name("price_full_file_shufersal.csv")
