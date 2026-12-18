@@ -308,14 +308,26 @@ class DataTable(CommonModel):
     found_folder: str
     file_name: str
     content: Dict[str, Any]
+    # What the source file's name says (data_models/file_details.py), so
+    # downstream services never parse the name themselves.
+    chain: Optional[str] = None
+    file_type: Optional[str] = None
+    chain_id: Optional[str] = None
+    store_number: Optional[str] = None
+    file_date: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert the model to a dictionary.
+        """Convert the model to a dictionary. A file field that isn't known
+        is left out rather than sent as null.
 
         Returns:
             Dict[str, Any]: Model data as a dictionary
         """
-        return self.model_dump()
+        data = self.model_dump()
+        for field in ("chain", "file_type", "chain_id", "store_number", "file_date"):
+            if data.get(field) is None:
+                data.pop(field, None)
+        return data
 
     @classmethod
     def by_file_name(cls, file_name: str):

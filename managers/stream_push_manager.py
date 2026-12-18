@@ -7,6 +7,7 @@ from utils import Logger
 from remotes import ShortTermDatabaseUploader
 from managers.cache_manager import CacheState
 from data_models.raw_schema import get_table_name
+from data_models.file_details import file_details
 from utils.mongo_bson import sanitize_for_mongo
 
 _ROW_FIELDS = ("found_folder", "file_name")
@@ -22,16 +23,21 @@ def _cell(value):
     return value
 
 
-def row_to_item(row: dict, row_index: int) -> dict:
-    """Shape a parsed row like LargeFilePushManager's DataTable rows."""
-    return sanitize_for_mongo(
-        {
-            "row_index": row_index,
-            "found_folder": row["found_folder"],
-            "file_name": row["file_name"],
-            "content": {k: _cell(v) for k, v in row.items() if k not in _ROW_FIELDS},
-        }
-    )
+def row_to_item(row: dict, row_index: int, details: dict = None) -> dict:
+    """Shape a parsed row like LargeFilePushManager's DataTable rows.
+
+    details: the source file's fields (data_models.file_details), sent at the
+    top level of the row next to file_name.
+    """
+    item = {
+        "row_index": row_index,
+        "found_folder": row["found_folder"],
+        "file_name": row["file_name"],
+        "content": {k: _cell(v) for k, v in row.items() if k not in _ROW_FIELDS},
+    }
+    if details:
+        item.update(details)
+    return sanitize_for_mongo(item)
 
 
 def _get_batch(rows_queue, max_items: int) -> list:
@@ -99,7 +105,8 @@ class StreamPushManager:
                         table, file_name, int(message["total_expected_records"])
                     )
                     continue
-                await stream.add_row(table, row_to_item(message, row_index))
+                details = file_details(file_type, parser_name, file_name)
+                await stream.add_row(table, row_to_item(message, row_index, details))
                 row_index += 1
                 local_cache.set_next_streamed_row_index(table, row_index)
                 rows += 1

@@ -4,6 +4,7 @@ import pandas as pd
 from remotes import ShortTermDatabaseUploader
 from managers.cache_manager import CacheState
 from data_models.raw_schema import DataTable, file_name_to_table
+from data_models.file_details import table_file_details
 from utils.mongo_bson import sanitize_for_mongo
 
 
@@ -141,6 +142,9 @@ class LargeFilePushManager:
                                 for k, v in record.items()
                                 if k not in ["row_index", "found_folder", "file_name"]
                             },
+                            **table_file_details(
+                                target_table_name, record["file_name"]
+                            ),
                         ).to_dict()
                     )
             except Exception as e:
