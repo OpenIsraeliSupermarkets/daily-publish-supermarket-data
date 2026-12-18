@@ -20,28 +20,27 @@ def name_parts(file_name: str) -> FileDetails:
     """What a source file's name says: file_type, chain_id, store_number and
     file_date (the time written in the name, Israel time, no offset).
 
-    The parser skips any file whose name it can't read, so every row it
-    writes has a readable name. A name that still can't be read is logged as
-    an error (once per name) and the parts it doesn't hold stay None.
+    Read by the parser's own file_name_to_components, the same call the
+    parser makes before it parses a file, so every row it writes has a
+    readable name. A name that still can't be read is logged as an error
+    (once per name) and its parts stay None.
     """
     # Imported here so the scraper-only code paths don't need the parser.
     from il_supermarket_parsers.utils.loading_utils import (  # pylint: disable=import-outside-toplevel
         file_name_to_components,
-        filename_to_file_type_and_chain_id,
     )
 
-    parts = FileDetails()
-    prefix = file_name.split(".")[0].split("-")[0]
     try:
-        file_type, chain_id = filename_to_file_type_and_chain_id(prefix)
-        parts.file_type = file_type.name
-        parts.chain_id = str(chain_id)
         dump = file_name_to_components("", file_name)
-        parts.store_number = str(dump.extracted_store_number)
-        parts.file_date = dump.extracted_date.isoformat()
     except Exception as err:  # pylint: disable=broad-except
         Logger.error(f"{UNREADABLE_NAME} file_name={file_name} error={err}")
-    return parts
+        return FileDetails()
+    return FileDetails(
+        file_type=dump.detected_filetype.name,
+        chain_id=str(dump.extracted_chain_id),
+        store_number=str(dump.extracted_store_number),
+        file_date=dump.extracted_date.isoformat(),
+    )
 
 
 def file_details(file_type: str, chain: str, file_name: str) -> FileDetails:

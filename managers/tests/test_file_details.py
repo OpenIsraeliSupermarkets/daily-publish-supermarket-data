@@ -86,8 +86,9 @@ def test_csv_push_row_carries_the_details(tmp_path):
     ]
 
 
-def test_a_name_without_a_date_still_gives_type_and_chain_id():
-    assert name_parts("Stores7290027600007-000.gz").fields() == {
-        "file_type": "STORE_FILE",
-        "chain_id": "7290027600007",
-    }
+def test_a_name_without_a_date_is_logged_and_left_empty(caplog):
+    name_parts.cache_clear()
+    assert name_parts("Stores7290027600007-000.gz").fields() == {}
+    assert "Unreadable source file name: file_name=Stores7290027600007-000.gz" in (
+        caplog.text
+    )
