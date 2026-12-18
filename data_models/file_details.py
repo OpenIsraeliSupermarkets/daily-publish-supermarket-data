@@ -68,7 +68,7 @@ def name_parts(file_name: str) -> Dict[str, str]:
 def file_details(file_type: str, chain: str, file_name: str) -> Dict[str, str]:
     """The file fields every Kafka row of this source file carries; a field
     that isn't known is left out."""
-    details = dict(name_parts(file_name)) if file_name else {}
+    details = dict(name_parts(file_name))
     # The table (Kafka topic) names the file type the parser read the file
     # as, so it wins over the name's prefix.
     if file_type:
@@ -76,9 +76,3 @@ def file_details(file_type: str, chain: str, file_name: str) -> Dict[str, str]:
     if chain:
         details["chain"] = chain.lower()
     return {k: details[k] for k in FILE_DETAIL_FIELDS if k in details}
-
-
-def table_file_details(table: str, file_name: str) -> Dict[str, str]:
-    """file_details for a row of the given table (the Kafka topic)."""
-    file_type, chain = split_table_name(table)
-    return file_details(file_type, chain, file_name)

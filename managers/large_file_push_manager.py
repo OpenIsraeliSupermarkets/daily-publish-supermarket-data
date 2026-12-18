@@ -4,7 +4,7 @@ import pandas as pd
 from remotes import ShortTermDatabaseUploader
 from managers.cache_manager import CacheState
 from data_models.raw_schema import DataTable, file_name_to_table
-from data_models.file_details import table_file_details
+from data_models.file_details import file_details, split_table_name
 from utils.mongo_bson import sanitize_for_mongo
 
 
@@ -41,6 +41,8 @@ class LargeFilePushManager:
         """
         file_path = os.path.join(self.outputs_folder, file)
         target_table_name = file_name_to_table(file)
+        # the table names the file type and chain of every row in it
+        file_type, chain = split_table_name(target_table_name)
         Logger.info(f"Pushing {file} to {target_table_name}")
 
         # Get last processed row from cache
@@ -142,9 +144,7 @@ class LargeFilePushManager:
                                 for k, v in record.items()
                                 if k not in ["row_index", "found_folder", "file_name"]
                             },
-                            **table_file_details(
-                                target_table_name, record["file_name"]
-                            ),
+                            **file_details(file_type, chain, record["file_name"]),
                         ).to_dict()
                     )
             except Exception as e:
