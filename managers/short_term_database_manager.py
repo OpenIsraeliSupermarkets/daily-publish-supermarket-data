@@ -12,7 +12,6 @@ from typing import Union
 
 from utils.mongo_bson import sanitize_for_mongo
 from data_models.raw_schema import PARSER_STAGE, SCRAPER_STAGE, status_table_name
-from data_models.file_details import name_parts
 
 
 class ShortTermDBDatasetManager:
@@ -61,17 +60,6 @@ class ShortTermDBDatasetManager:
                 return chain
         return stem
 
-    @staticmethod
-    def _file_fields(row_json: dict) -> dict:
-        """What the row's file name says (file_type, chain_id, store_number,
-        file_date), next to the envelope's chain, so the status log never
-        parses names. Rows without a file name get none. The row's index is
-        taken from ``data`` alone, so these fields never change it."""
-        file_name = row_json.get("file_name")
-        if not isinstance(file_name, str) or not file_name:
-            return {}
-        return dict(name_parts(file_name))
-
     def _push_status_rows(
         self,
         rows,
@@ -94,14 +82,7 @@ class ShortTermDBDatasetManager:
             if row_index in pushed_set:
                 continue
             processed.append(
-                sanitize_for_mongo(
-                    {
-                        "index": row_index,
-                        **envelope,
-                        **self._file_fields(row_json),
-                        "data": row_json,
-                    }
-                )
+                sanitize_for_mongo({"index": row_index, **envelope, "data": row_json})
             )
             pushed_set.add(row_index)
             added_ids.append(row_index)

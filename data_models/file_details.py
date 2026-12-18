@@ -1,14 +1,9 @@
-"""What a source file's name says, written once by the fetcher.
+"""The source file fields each Kafka data row carries: chain, file_type,
+chain_id, store_number and file_date.
 
-The fetcher is the only service that knows the scraper and parser libraries.
-So it reads each source file's name and writes the parts into everything it
-sends about that file: Kafka data rows, status rows and the Kaggle CSVs. The
-fields are chain, file_type, chain_id, store_number and file_date. Downstream
-services read these fields and never parse a file name or import the
-libraries themselves.
-
-A part the name doesn't hold is left out of the row, never sent as null. On a
-data row, chain and file_type come from the table, so they are always there.
+The parts come from the parser's own file_name_to_components, so downstream
+services never read a file name or import the libraries. A part that isn't
+known is left out, never sent as null.
 """
 
 from functools import lru_cache
@@ -87,17 +82,3 @@ def table_file_details(table: str, file_name: str) -> Dict[str, str]:
     """file_details for a row of the given table (the Kafka topic)."""
     file_type, chain = split_table_name(table)
     return file_details(file_type, chain, file_name)
-
-
-FILE_DETAILS_PREFIX = "file_details_"
-
-
-def file_details_name(table: str) -> str:
-    """Name of a table's side file in the Kaggle dataset. It ends with the
-    table name, so the packer puts it in the same chain zip as the table's
-    CSV, and it is JSON, so nothing reads it as a data table."""
-    return f"{FILE_DETAILS_PREFIX}{table}.json"
-
-
-def is_file_details_name(file_name: str) -> bool:
-    return file_name.startswith(FILE_DETAILS_PREFIX) and file_name.endswith(".json")
