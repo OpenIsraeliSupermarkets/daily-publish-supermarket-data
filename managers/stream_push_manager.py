@@ -7,6 +7,7 @@ from utils import Logger
 from remotes import ShortTermDatabaseUploader
 from managers.cache_manager import CacheState
 from data_models.raw_schema import get_table_name
+from data_models.file_details import file_fields
 from utils.mongo_bson import sanitize_for_mongo
 
 _ROW_FIELDS = ("found_folder", "file_name")
@@ -23,15 +24,16 @@ def _cell(value):
 
 
 def row_to_item(row: dict, row_index: int) -> dict:
-    """Shape a parsed row like LargeFilePushManager's DataTable rows."""
-    return sanitize_for_mongo(
-        {
-            "row_index": row_index,
-            "found_folder": row["found_folder"],
-            "file_name": row["file_name"],
-            "content": {k: _cell(v) for k, v in row.items() if k not in _ROW_FIELDS},
-        }
-    )
+    """Shape a parsed row like LargeFilePushManager's DataTable rows, with the
+    source file's DumpFile fields (data_models.file_details) at the top level."""
+    item = {
+        "row_index": row_index,
+        "found_folder": row["found_folder"],
+        "file_name": row["file_name"],
+        "content": {k: _cell(v) for k, v in row.items() if k not in _ROW_FIELDS},
+    }
+    item.update(file_fields(row["found_folder"], row["file_name"]))
+    return sanitize_for_mongo(item)
 
 
 def _get_batch(rows_queue, max_items: int) -> list:
