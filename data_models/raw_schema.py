@@ -298,7 +298,23 @@ class ScraperStatus(CommonModel):
         return "index"
 
 
-class DataTable(CommonModel):
+class FileDetails(BaseModel):
+    """What a source file's name says, on each Kafka data row of that file
+    (data_models/file_details.py), so downstream services never parse the
+    name themselves. A field that isn't known is None and left off the row."""
+
+    chain: Optional[str] = None
+    file_type: Optional[str] = None
+    chain_id: Optional[str] = None
+    store_number: Optional[str] = None
+    file_date: Optional[str] = None
+
+    def fields(self) -> Dict[str, str]:
+        """The known fields, for the top level of a row."""
+        return self.model_dump(exclude_none=True)
+
+
+class DataTable(FileDetails, CommonModel):
     """Base model for data table entries.
 
     Represents a row of data extracted from a supermarket file.
@@ -308,13 +324,6 @@ class DataTable(CommonModel):
     found_folder: str
     file_name: str
     content: Dict[str, Any]
-    # What the source file's name says (data_models/file_details.py), so
-    # downstream services never parse the name themselves.
-    chain: Optional[str] = None
-    file_type: Optional[str] = None
-    chain_id: Optional[str] = None
-    store_number: Optional[str] = None
-    file_date: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert the model to a dictionary. A file field that isn't known
@@ -324,7 +333,7 @@ class DataTable(CommonModel):
             Dict[str, Any]: Model data as a dictionary
         """
         data = self.model_dump()
-        for field in ("chain", "file_type", "chain_id", "store_number", "file_date"):
+        for field in FileDetails.model_fields:
             if data.get(field) is None:
                 data.pop(field, None)
         return data

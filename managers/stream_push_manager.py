@@ -2,11 +2,12 @@ import asyncio
 import json
 import queue as queue_module
 from concurrent.futures import ThreadPoolExecutor
+from typing import Optional
 
 from utils import Logger
 from remotes import ShortTermDatabaseUploader
 from managers.cache_manager import CacheState
-from data_models.raw_schema import get_table_name
+from data_models.raw_schema import FileDetails, get_table_name
 from data_models.file_details import file_details
 from utils.mongo_bson import sanitize_for_mongo
 
@@ -23,7 +24,9 @@ def _cell(value):
     return value
 
 
-def row_to_item(row: dict, row_index: int, details: dict = None) -> dict:
+def row_to_item(
+    row: dict, row_index: int, details: Optional[FileDetails] = None
+) -> dict:
     """Shape a parsed row like LargeFilePushManager's DataTable rows.
 
     details: the source file's fields (data_models.file_details), sent at the
@@ -35,8 +38,8 @@ def row_to_item(row: dict, row_index: int, details: dict = None) -> dict:
         "file_name": row["file_name"],
         "content": {k: _cell(v) for k, v in row.items() if k not in _ROW_FIELDS},
     }
-    if details:
-        item.update(details)
+    if details is not None:
+        item.update(details.fields())
     return sanitize_for_mongo(item)
 
 

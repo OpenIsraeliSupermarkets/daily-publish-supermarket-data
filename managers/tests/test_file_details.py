@@ -40,14 +40,16 @@ def test_table_name_splits_on_the_longest_file_type():
 
 
 def test_file_details_reads_the_name_once():
-    assert file_details("price_full_file", "SHUFERSAL", NAME) == DETAILS
+    assert file_details("price_full_file", "SHUFERSAL", NAME).fields() == DETAILS
 
 
-def test_a_name_the_parser_cant_read_keeps_chain_and_type():
-    assert file_details("STORE_FILE", "shufersal", "weird.xml") == {
+def test_a_name_the_parser_cant_read_keeps_chain_and_type(caplog):
+    name_parts.cache_clear()
+    assert file_details("STORE_FILE", "shufersal", "weird.xml").fields() == {
         "chain": "shufersal",
         "file_type": "STORE_FILE",
     }
+    assert "Unreadable source file name: file_name=weird.xml" in caplog.text
 
 
 def test_streamed_row_carries_the_details_at_the_top_level():
@@ -84,7 +86,7 @@ def test_csv_push_row_carries_the_details(tmp_path):
 
 
 def test_a_name_without_a_date_still_gives_type_and_chain_id():
-    assert name_parts("Stores7290027600007-000.gz") == {
+    assert name_parts("Stores7290027600007-000.gz").fields() == {
         "file_type": "STORE_FILE",
         "chain_id": "7290027600007",
     }

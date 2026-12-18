@@ -144,7 +144,9 @@ class LargeFilePushManager:
                                 for k, v in record.items()
                                 if k not in ["row_index", "found_folder", "file_name"]
                             },
-                            **file_details(file_type, chain, record["file_name"]),
+                            **file_details(
+                                file_type, chain, record["file_name"]
+                            ).fields(),
                         ).to_dict()
                     )
             except Exception as e:

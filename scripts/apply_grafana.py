@@ -334,12 +334,14 @@ def health_panels(first_id, y):
     ]
     top = y + 7
     for index, panel in enumerate(m.DASHBOARD_PANELS):
+        # a panel reads the metrics unless it says it reads the logs
+        source = LOKI if panel.get("logs") else PROM
         panels.append(
             {
                 "id": first_id + 2 + index,
                 "type": "timeseries",
                 "title": panel["title"],
-                "datasource": PROM,
+                "datasource": source,
                 "gridPos": {"x": 12 * (index % 2), "y": top + 8 * (index // 2), "w": 12, "h": 8},
                 "fieldConfig": {"defaults": {"unit": panel["unit"]}, "overrides": []},
                 "targets": [
@@ -347,7 +349,7 @@ def health_panels(first_id, y):
                         "refId": "A",
                         "expr": panel["query"],
                         "legendFormat": panel.get("legend", ""),
-                        "datasource": PROM,
+                        "datasource": source,
                     }
                 ],
             }
