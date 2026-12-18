@@ -298,23 +298,7 @@ class ScraperStatus(CommonModel):
         return "index"
 
 
-class FileDetails(BaseModel):
-    """What a source file's name says, on each Kafka data row of that file
-    (data_models/file_details.py), so downstream services never parse the
-    name themselves. A field that isn't known is None and left off the row."""
-
-    chain: Optional[str] = None
-    file_type: Optional[str] = None
-    chain_id: Optional[str] = None
-    store_number: Optional[str] = None
-    file_date: Optional[str] = None
-
-    def fields(self) -> Dict[str, str]:
-        """The known fields, for the top level of a row."""
-        return self.model_dump(exclude_none=True)
-
-
-class DataTable(FileDetails, CommonModel):
+class DataTable(CommonModel):
     """Base model for data table entries.
 
     Represents a row of data extracted from a supermarket file.
@@ -326,17 +310,12 @@ class DataTable(FileDetails, CommonModel):
     content: Dict[str, Any]
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert the model to a dictionary. A file field that isn't known
-        is left out rather than sent as null.
+        """Convert the model to a dictionary.
 
         Returns:
             Dict[str, Any]: Model data as a dictionary
         """
-        data = self.model_dump()
-        for field in FileDetails.model_fields:
-            if data.get(field) is None:
-                data.pop(field, None)
-        return data
+        return self.model_dump()
 
     @classmethod
     def by_file_name(cls, file_name: str):
@@ -411,17 +390,6 @@ def file_name_to_table(filename):
         str: Table name derived from the filename
     """
     return filename.split("/")[-1].split(".")[0]
-
-
-def file_name_to_file_type_and_chain(filename):
-    """(file type, chain) of a parser output CSV, named by get_table_name:
-    "price_full_file_shufersal.csv" -> ("PRICE_FULL_FILE", "shufersal").
-    Every file type ends in "_file", so the name splits at the first
-    "_file_". (None, None) when it doesn't."""
-    file_type, sep, chain = file_name_to_table(filename).partition("_file_")
-    if not sep or not chain:
-        return None, None
-    return f"{file_type.upper()}_FILE", chain.lower()
 
 
 def list_all_dynamic_tables(enabled_scrapers: list[str], enabled_file_types: list[str]):

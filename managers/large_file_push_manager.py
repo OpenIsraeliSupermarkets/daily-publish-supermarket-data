@@ -3,12 +3,8 @@ from utils import Logger
 import pandas as pd
 from remotes import ShortTermDatabaseUploader
 from managers.cache_manager import CacheState
-from data_models.raw_schema import (
-    DataTable,
-    file_name_to_file_type_and_chain,
-    file_name_to_table,
-)
-from data_models.file_details import file_details
+from data_models.raw_schema import DataTable, file_name_to_table
+from data_models.file_details import file_fields
 from utils.mongo_bson import sanitize_for_mongo
 
 
@@ -45,8 +41,6 @@ class LargeFilePushManager:
         """
         file_path = os.path.join(self.outputs_folder, file)
         target_table_name = file_name_to_table(file)
-        # the file names the file type and chain of every row in it
-        file_type, chain = file_name_to_file_type_and_chain(file)
         Logger.info(f"Pushing {file} to {target_table_name}")
 
         # Get last processed row from cache
@@ -148,10 +142,8 @@ class LargeFilePushManager:
                                 for k, v in record.items()
                                 if k not in ["row_index", "found_folder", "file_name"]
                             },
-                            **file_details(
-                                file_type, chain, record["file_name"]
-                            ).fields(),
                         ).to_dict()
+                        | file_fields(record["found_folder"], record["file_name"])
                     )
             except Exception as e:
                 Logger.error(f"Error processing chunk: {e}")
