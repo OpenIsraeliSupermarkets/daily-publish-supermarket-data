@@ -133,10 +133,12 @@ class LongTermDatasetManager:
         says (chain, file_type, chain_id, store_number, file_date), keyed by
         file name, so Kaggle readers never parse names. Returns how many
         side files were written."""
-        if not os.path.isdir(self.outputs_folder):
+        try:
+            files = sorted(os.listdir(self.outputs_folder))
+        except OSError:
             return 0
         written = 0
-        for file in sorted(os.listdir(self.outputs_folder)):
+        for file in files:
             if not file.endswith(".csv"):
                 continue
             table = file_name_to_table(file)
