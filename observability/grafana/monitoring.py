@@ -238,6 +238,20 @@ DASHBOARD_PANELS = [
         "legend": "{{operation}}",
     },
     {
+        # Source file names the fetcher couldn't read into chain id, store and
+        # date (data_models/file_details.py UNREADABLE_NAME), one line per name. Should stay empty:
+        # the parser skips files whose names it can't read. Read from the logs.
+        "title": "Unreadable source file names, per hour",
+        "query": (
+            f'sum by (file_name) (count_over_time({{{PRODUCTION},container="data-fetcher"}}'
+            ' |= "Unreadable source file name:"'
+            " | regexp `file_name=(?P<file_name>\\S+)` [1h]))"
+        ),
+        "unit": "short",
+        "legend": "{{file_name}}",
+        "logs": True,
+    },
+    {
         "title": "data-fetcher memory (% of limit)",
         "query": (
             f"100 * max(container_memory_working_set_bytes{{{FETCHER_CONTAINER}}})"
