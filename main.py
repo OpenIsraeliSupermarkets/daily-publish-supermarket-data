@@ -222,7 +222,7 @@ if __name__ == "__main__":
     )
 
     # Mark the start with the version, so the dashboard shows each deploy
-    # (FETCHER_VERSION is the image tag; docker-compose.yml sets it)
+    # (FETCHER_VERSION is the image tag, baked into the image at build time)
     publisher.heartbeat.log_fetcher_start(os.environ.get("FETCHER_VERSION") or "unknown")
 
     # Check health every minute into health_status.json, and exit when nothing

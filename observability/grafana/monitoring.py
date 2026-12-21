@@ -217,7 +217,7 @@ DASHBOARD_PANELS = [
     },
     {
         # One line per version the fetcher ran; the legend names it
-        # (FETCHER_VERSION, the image tag docker-compose.yml sets).
+        # (FETCHER_VERSION, the image tag baked into the image at build time).
         "title": "Running version",
         "query": f"max by (version) (fetcher_build_info{{{PRODUCTION}}})",
         "unit": "short",

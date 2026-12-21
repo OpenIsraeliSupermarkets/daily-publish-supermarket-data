@@ -69,6 +69,7 @@ echo "Building Docker image: $FULL_IMAGE_NAME (target: $TARGET)"
 # Build the Docker image
 docker build $NO_CACHE \
     --target "$TARGET" \
+    --build-arg FETCHER_VERSION="$TAG" \
     -t "$FULL_IMAGE_NAME" \
     .
 

@@ -31,5 +31,10 @@ FROM dev as testing
 CMD python system_tests/main.py && python -m pytest .
 
 FROM base as data_processing
+# The release tag this image was built for; the code reports it (FETCHER_VERSION).
+# A local build without --build-arg reports "dev".
+ARG FETCHER_VERSION=dev
+ENV FETCHER_VERSION=${FETCHER_VERSION}
+LABEL org.opencontainers.image.version=${FETCHER_VERSION}
 # exec form, so python is PID 1 and receives SIGTERM from docker stop (#108)
 CMD ["python", "main.py"]
