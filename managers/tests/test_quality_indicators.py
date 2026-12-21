@@ -1456,3 +1456,29 @@ def test_repeated_downloads_are_not_part_of_the_gate():
     )
     assert health["scraper"]["repeated_downloads_warnings"]
     assert health["scraper"]["healthy"] is True
+
+
+def test_listing_failures_from_raw_marks_a_site_offline_only_for_the_newest_run():
+    from managers.indicators.scraper_quality import _listing_failures_from_raw
+
+    morning_down = [
+        {"task_id": "a", "status": "started"},
+        {"task_id": "a", "status": "listing_failed", "stopped_reason": "temporary:unknown"},
+        {"task_id": "a", "status": "estimated_size"},
+    ]
+    noon_up = [
+        {"task_id": "b", "status": "started"},
+        {"task_id": "b", "status": "estimated_size"},
+    ]
+    evening_down = [
+        {"task_id": "c", "status": "started"},
+        {"task_id": "c", "status": "listing_failed", "stopped_reason": "temporary:unknown"},
+    ]
+    assert _listing_failures_from_raw({"global_status": morning_down + noon_up}) == {
+        "listing_failed": 1,
+        "offline": False,
+    }
+    assert _listing_failures_from_raw(
+        {"global_status": morning_down + noon_up + evening_down}
+    ) == {"listing_failed": 2, "offline": True}
+    assert _listing_failures_from_raw(None) == {"listing_failed": 0, "offline": False}

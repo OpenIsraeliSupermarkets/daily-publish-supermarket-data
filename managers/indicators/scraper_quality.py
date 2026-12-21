@@ -147,6 +147,23 @@ def _started_global_status_from_raw(
     return started
 
 
+def _listing_failures_from_raw(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The chain's ``listing_failed`` rows in a status JSON (scraper #283).
+
+    ``listing_failed`` counts them over the whole file. ``offline`` is True
+    when the newest run (the last ``started`` row) has one: the site did not
+    answer the last time the scraper asked for its file list.
+    """
+    rows = [e for e in (raw or {}).get("global_status") or [] if isinstance(e, dict)]
+    failed_tasks = [e.get("task_id") for e in rows if e.get("status") == "listing_failed"]
+    started = [e.get("task_id") for e in rows if e.get("status") == "started"]
+    newest = started[-1] if started else None
+    return {
+        "listing_failed": len(failed_tasks),
+        "offline": newest is not None and newest in failed_tasks,
+    }
+
+
 def _task_started_limit_scraper(
     status: ScraperStatusOutput, task_id: Optional[str] = None
 ) -> Optional[int]:
@@ -304,6 +321,8 @@ def _no_data_scraper_metrics() -> Dict[str, Any]:
         "no_data": True,
         "saw_not_downloaded": [],
         "global_status": [],
+        "listing_failed": 0,
+        "offline": False,
     }
 
 
@@ -328,6 +347,7 @@ def _scraper_metrics(
         "no_data": len(downloaded_files) == 0,
         "saw_not_downloaded": _scraper_saw_not_downloaded(status),
         "global_status": _started_global_status_from_raw(raw),
+        **_listing_failures_from_raw(raw),
     }
 
 

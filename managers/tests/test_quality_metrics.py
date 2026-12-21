@@ -70,6 +70,26 @@ def test_reports_counts_per_chain():
     assert samples["fetcher_quality_computed_timestamp_seconds"] == 1700000000
 
 
+def test_reports_failed_listings_and_offline_sites():
+    quality = {
+        "iterations": [
+            {
+                "scrapers": {
+                    "RAMI_LEVY": {"saw": 0, "downloaded": 0, "listing_failed": 3, "offline": True},
+                    "SHUFERSAL": {"saw": 10, "downloaded": 10, "listing_failed": 1, "offline": False},
+                    "VICTORY": {"saw": 5, "downloaded": 5},
+                }
+            }
+        ]
+    }
+    samples = _metrics(quality_metrics_text(_health(), quality, 0))
+    assert samples['fetcher_quality_listing_failed{chain="RAMI_LEVY"}'] == 3
+    assert samples['fetcher_quality_site_offline{chain="RAMI_LEVY"}'] == 1
+    assert samples['fetcher_quality_listing_failed{chain="SHUFERSAL"}'] == 1
+    assert samples['fetcher_quality_site_offline{chain="SHUFERSAL"}'] == 0
+    assert samples['fetcher_quality_site_offline{chain="VICTORY"}'] == 0
+
+
 def test_reports_each_indicator_with_its_limit_and_verdict():
     text = quality_metrics_text(_health(download_rate=0.9), SCRAPER_QUALITY, 0)
     samples = _metrics(text)
