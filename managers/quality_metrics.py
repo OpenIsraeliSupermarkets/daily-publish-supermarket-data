@@ -29,11 +29,17 @@ def _label(value: Any) -> str:
 
 
 def _per_chain_counts(scraper_quality: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
-    """Per chain: files seen on the site, downloaded, and failed to download."""
+    """Per chain: files seen on the site, downloaded, and failed to download;
+    failed listings, and whether the newest listing failed (offline)."""
     counts: Dict[str, Dict[str, int]] = {}
     for iteration in scraper_quality.get("iterations", []):
         for chain, metrics in (iteration.get("scrapers") or {}).items():
-            row = counts.setdefault(chain, {"saw": 0, "downloaded": 0, "failed": 0})
+            row = counts.setdefault(
+                chain,
+                {"saw": 0, "downloaded": 0, "failed": 0, "listing_failed": 0, "offline": 0},
+            )
+            row["listing_failed"] += metrics.get("listing_failed", 0)
+            row["offline"] = max(row["offline"], 1 if metrics.get("offline") else 0)
             row["saw"] += metrics.get("saw", 0)
             row["downloaded"] += metrics.get("downloaded", 0)
             row["failed"] += sum(
@@ -62,6 +68,10 @@ def quality_metrics_text(
       Left out when no limit is set.
     - fetcher_quality_files_seen / _downloaded / _download_failed{chain}:
       files so far in the status window, per chain.
+    - fetcher_quality_listing_failed{chain}: times so far in the status
+      window that the chain's site did not answer for its file list.
+    - fetcher_quality_site_offline{chain}: 1 when the chain's newest scrape
+      could not get its file list (the site is offline), else 0.
     """
     thresholds = pipeline_health.get("thresholds") or {}
     lines: List[str] = [
@@ -115,6 +125,8 @@ def quality_metrics_text(
         ("fetcher_quality_files_seen", "saw", "Files the chain's site listed so far in the status window."),
         ("fetcher_quality_files_downloaded", "downloaded", "Files downloaded so far in the status window."),
         ("fetcher_quality_files_download_failed", "failed", "Files that failed to download so far in the status window."),
+        ("fetcher_quality_listing_failed", "listing_failed", "Failed listings of the chain's site so far in the status window."),
+        ("fetcher_quality_site_offline", "offline", "1 when the chain's newest scrape could not get its file list."),
     ):
         if not counts:
             break
