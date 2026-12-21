@@ -1024,13 +1024,13 @@
     },
     {
       "id": 26,
-      "type": "timeseries",
+      "type": "state-timeline",
       "title": "Offline sites",
       "datasource": {
         "type": "prometheus",
         "uid": "${ds_prom}"
       },
-      "description": "Chains whose site did not answer the last time the scraper asked for its file list (a listing_failed row in the scraper's status file). Empty when every site answered. A line shows when the chain went offline and stays until a listing works again.",
+      "description": "One row per chain whose site did not answer when the scraper asked for its file list (a listing_failed row in the scraper's status file). Red while the chain is offline; the row appears when a chain goes offline and ends when a listing works again. Empty when every site answers.",
       "gridPos": {
         "x": 0,
         "y": 33,
@@ -1039,29 +1039,43 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "stepAfter",
-            "showPoints": "never"
+          "color": {
+            "mode": "thresholds"
           },
-          "min": 0,
-          "max": 1
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Offline",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
         "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "calcs": [],
-          "sortBy": "Last *",
-          "sortDesc": true
+          "showLegend": false
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "desc"
+          "sort": "none"
         }
       },
       "targets": [
