@@ -1,5 +1,5 @@
 il-supermarket-scraper>=1.1.6
-il-supermarket-parser>=1.0.19
+il-supermarket-parser>=1.0.20
 kagglehub==1.0.0
 schedule==1.2.2
 pydantic>=2.14.2,<3 # was pulled in by fastapi; 2.14.2 fixes CVE-2026-133424 and CVE-2026-133428
