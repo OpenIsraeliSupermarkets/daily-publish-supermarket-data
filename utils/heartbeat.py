@@ -503,7 +503,7 @@ class HealthMonitor:  # pylint: disable=too-many-instance-attributes
         # only the thread, and a hung process may hold locks a clean exit waits on.
         self.exit_process = exit_process
         self.started_at = datetime.now().astimezone()
-        # The image tag this process runs; docker-compose.yml sets FETCHER_VERSION
+        # The image tag this process runs; the image sets FETCHER_VERSION at build time
         self.version = os.environ.get("FETCHER_VERSION") or "unknown"
 
     def idle_seconds(self) -> float:

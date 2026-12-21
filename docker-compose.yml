@@ -28,8 +28,6 @@ services:
       # of this compose (docker-compose.ci.yml adds one for the tests).
       - MONGODB_URI=mongodb://${MONGO_USERNAME:-}:${MONGO_PASSWORD:-}@${MONGO_URL:-}:${MONGO_PORT:-}/
       - OPERATION=${OPERATION}
-      # The release running, for the deploy marks on the dashboard
-      - FETCHER_VERSION=${IMAGE_TAG:-dev}
       # One-shot runs only: main.py refuses WHEN in persist mode (#246)
       - WHEN=${WHEN:-}
       - KAGGLE_API_TOKEN=${KAGGLE_API_TOKEN}
