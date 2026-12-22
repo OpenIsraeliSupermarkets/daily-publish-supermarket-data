@@ -1,4 +1,4 @@
-il-supermarket-scraper>=1.1.6
+il-supermarket-scraper>=1.1.7
 il-supermarket-parser>=1.0.20
 kagglehub==1.0.0
 schedule==1.2.2
