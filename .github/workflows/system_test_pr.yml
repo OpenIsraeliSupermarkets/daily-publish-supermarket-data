@@ -8,9 +8,11 @@ on:
 
 # A new push to a PR cancels that PR's older system test, so a stale run
 # never holds the runner.
+# PR runs share one group per PR, so a newer push, or the PR being merged or
+# closed (cancel-closed-pr-runs.yml), cancels them. Other events keep their own group.
 concurrency:
-  group: system-test-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('pr-system-test-{0}', github.event.pull_request.number) || format('{0}-system-test', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   system-test:

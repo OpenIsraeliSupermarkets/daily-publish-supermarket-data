@@ -24,6 +24,12 @@ on:
 permissions:
   contents: read
 
+# PR runs share one group per PR, so a newer push, or the PR being merged or
+# closed (cancel-closed-pr-runs.yml), cancels them. Other events keep their own group.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-grafana-apply-{0}', github.event.pull_request.number) || format('{0}-grafana-apply', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   apply:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
