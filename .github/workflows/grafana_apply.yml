@@ -10,6 +10,8 @@ name: Grafana | data-fetcher alerts
 # them it warns and skips. See docs/decisions/fetcher-health-alerts.md.
 on:
   pull_request:
+    # Draft PRs skip CI; it runs once the PR is marked ready for review.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - observability/grafana/**
@@ -32,7 +34,9 @@ concurrency:
 
 jobs:
   apply:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+          && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

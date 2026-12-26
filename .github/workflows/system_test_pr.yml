@@ -2,6 +2,8 @@ name: System Test on PR to Main
 
 on:
   pull_request:
+    # Draft PRs skip CI; it runs once the PR is marked ready for review.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
       - develop
@@ -16,6 +18,7 @@ concurrency:
 
 jobs:
   system-test:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on:
       - self-hosted
       - ci
