@@ -1,18 +1,53 @@
-
 Supermarket publisher
 ========================
 
-This repository only publishes: it scrapes Israeli supermarket data, processes it, and publishes it to the Kaggle dataset (long term). It can also push it to a short-term store (MongoDB, Kafka or files) when `OUTPUT_DESTINATION` says so. Production publishes to Kaggle only (`OUTPUT_DESTINATION=none`) and runs no API and no MongoDB.
-
-The code is used from:
-- Fetch the data from all supermarkets (every X hours)
-- Convert to data dataframe.
-- Compose Kaggle dataset with a binding between the version number and the scrape date (at midnight)
-- Create new version in Kaggle (at midnight)
+[![Deploy Status](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/deploy.yml/badge.svg)](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/deploy.yml)
 
 [Link to Kaggle Dataset](https://www.kaggle.com/datasets/erlichsefi/israeli-supermarkets-2024)
 
-[![Deploy Status](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/deploy.yml/badge.svg)](https://github.com/OpenIsraeliSupermarkets/daily-publish-supermarket-data/actions/workflows/deploy.yml)
+## What it does
+
+The data fetcher scrapes the files of every enabled chain, parses them into CSV files and
+publishes one new Kaggle dataset version a day. The exception: when
+`OUTPUT_DESTINATION` names a short-term database (`mongo`, `kafka` or `file`),
+each cycle also pushes the parsed rows and status rows there. Production runs
+with `OUTPUT_DESTINATION=none`: Kaggle only, no API and no MongoDB
+(`docs/decisions/publish-only.md`).
+
+## Inputs
+
+- **The chains' files:** store files, price files and promo files, downloaded
+  by the scrapers of `il_supermarket_scarper` and parsed by
+  `il_supermarket_parsers` (both pinned in `requirements.txt`).
+- **The Kaggle dataset:** `index.json`, to find the next version number;
+  `download_from_long_term` downloads the whole dataset.
+- **The settings:** environment variables, see [Configuration](#configuration).
+
+## Outputs
+
+- **Kaggle dataset** (`KAGGLE_DATASET_REMOTE_NAME`), one new version a day.
+  The dataset root holds `index.json` (version number to publish time),
+  `scraper_quality.json`, `parser_quality.json` and `pipeline_health.json`.
+  Every other file is packed into one zip per chain (`misc.zip` for a file
+  that matches no chain): the chain's CSV files and its scraper and parser
+  status files. In a CSV file, an empty cell means "same as the row above".
+- **Short-term database** (only when `OUTPUT_DESTINATION` is not `none`):
+  - one destination (Kafka topic, Mongo collection or file) per CSV file,
+    named after the CSV file. Each row holds `row_index`, `found_folder`,
+    `file_name`, `content` (the parsed columns) and the values read from the
+    file name: `extracted_chain_id`, `extracted_store_number`,
+    `extracted_date`, `detected_filetype`. A file name that can't be read adds
+    none of them and logs `Unreadable source file name:`.
+  - after each file's rows, one row `file_complete=true` with the file's
+    `total_expected_records`.
+  - status rows in `status_<stage>_<section>` (stage = scraper or parser).
+  - Kafka key: the file name for a file's rows, the chain for a status row.
+- **Files in `APP_DATA_PATH`:** `heartbeat.json`, `health_status.json`,
+  `fetcher_health.prom` (read by Alloy), `dag_state.json`,
+  `publish_state.json`, `.push_cache`, and the working folders `dumps/`,
+  `outputs/`, `scraping_status/`, `converting_status/`, `quality/`.
+- **Logs:** stdout, `LOG_FILE`, and ERROR lines to Discord when
+  `DISCORD_WEBHOOK_URL` is set.
 
 ---
 
@@ -30,51 +65,81 @@ These charts come from the Grafana dashboard and are refreshed every hour by the
 
 ---
 
-## Docker Build Targets
+## Configuration
 
-The Dockerfile provides three different build targets for different use cases:
+Every setting, with its default and where each environment sets it, is in
+[docs/configuration.md](docs/configuration.md). The main ones:
 
-### 1. **dev** (Development)
-Development environment with all dependencies including dev tools.
+- `OUTPUT_DESTINATION` - `mongo` (code default), `kafka`, `file` or `none`
+  (compose and production).
+- `KAGGLE_DATASET_REMOTE_NAME`, `KAGGLE_API_TOKEN`, `APP_DATA_PATH` - required.
+- `ENABLED_SCRAPERS`, `ENABLED_FILE_TYPES`, `LIMIT` - what to scrape (empty =
+  everything).
+- `OPERATION` - run these operations once and exit; empty = persist mode.
+- `SECOND_TO_WAIT_BETWEEN_OPERATIONS` - seconds between cycles (code 1800,
+  production 600).
+- `EXEC_FINAL_OPERATIONS_CONDITION` (`EOD` or `ONCE`) and
+  `STOP_DAG_CONDITION` (`NEVER` or `ONCE`) - when to publish and when to stop.
+- `NUM_OF_PROCESSES`, `NUM_OF_PARSING_PROCESSES`, `DATA_FETCHER_MEMORY_LIMIT`
+  - see [memory controls](#memory-controls).
+- `HEALTHCHECK_MAX_AGE_SECONDS`, `FETCHER_STALL_EXIT_MINUTES` - see
+  [health check](#health-check-system).
 
-```bash
-docker build --target dev -t supermarket-dev .
-```
+### Memory controls
+`scraping` writes the downloaded files to `dumps/`, `converting` parses them
+into CSV files in `outputs/`, and `api_update` pushes the CSV files to the
+short-term database. Files move between the stages on disk, so memory is
+roughly the number of processes times the file each one is handling.
+Production values are set in `.github/workflows/deploy.yml` and can be
+overridden with repository variables of the same name.
 
-### 2. **testing** (Unit Tests & System Tests)
-Runs system tests and pytest suite for continuous integration.
+- `NUM_OF_PROCESSES` - Scraper pool size (default: 5).
+- `NUM_OF_PARSING_PROCESSES` - Parser pool size (default: `NUM_OF_PROCESSES`). Each process holds the file it is parsing.
+- `DATA_FETCHER_MEMORY_LIMIT` - `docker-compose.yml` memory limit of the data-fetcher container (default: 4G).
 
-```bash
-docker build --target testing -t supermarket-testing .
-docker run supermarket-testing
-```
+---
 
-This target executes:
-- System validation tests (`python system_tests/main.py`)
-- All unit tests (`python -m pytest .`)
+## Behavior
 
-### 3. **data_processing** (Data Scraping & Processing)
-The main workhorse that scrapes supermarket data, processes it, and publishes to databases.
-
-**What it does:**
-- Scrapes data from Israeli supermarket chains
-- Converts raw XML/HTML to structured format
-- Stores data in short-term database (MongoDB/Kafka)
-- Publishes to long-term storage (Kaggle)
-- Monitors health via heartbeat mechanism
-
-See the [Data Processing Docker Example](#data-processing-example) below for usage.
-
-**Delivery to the short-term database is at-least-once.** Push progress
-(`app_data/.push_cache`) is kept in memory and written when the push exits,
-including on SIGTERM (`docker stop`, redeploys). It is recorded at the end of
-the last fully pushed source file, so after a restart the rows of the source
-file that was open are sent again. That can be up to a whole batch
-(`chunk_size`, 10,000 rows) or more. A hard kill (OOM, `kill -9`, host crash)
-skips the write, and the next run starts that CSV from row 0. Consumers
-(e.g. the data-playground pipeline) must therefore tolerate re-sent records of
-any size: upsert by key, don't append, and don't assume each record arrives
-once.
+- **Persist mode:** with no `OPERATION` and `STOP_DAG_CONDITION=NEVER`, the
+  fetcher loops forever: each cycle runs `scraping`, `converting`,
+  `api_update` (dropped when `OUTPUT_DESTINATION=none`) and
+  `clean_dump_files`, then waits `SECOND_TO_WAIT_BETWEEN_OPERATIONS`. The
+  exception is a one-shot run (`OPERATION` set, or
+  `STOP_DAG_CONDITION=ONCE`), which runs once and exits.
+- **Daily publish:** with `EXEC_FINAL_OPERATIONS_CONDITION=EOD`, the first
+  cycle that starts on a later day than the last published day is followed by
+  `publishing` and `clean_all_source_data`. The exception is a failed
+  publish: the day stays unpublished, the source data is kept, and the next
+  cycle tries again without blocking scraping.
+- **First start:** a fresh install records the day of its first cycle as
+  published, so a deploy at noon waits for midnight instead of publishing half
+  a day.
+- **Scrape day:** each scrape asks the chains for the day one hour ago, so
+  files posted just before midnight are still picked up. The exceptions: the
+  first cycle after midnight scrapes the unpublished day once (catch-up)
+  before its publish, and a day already published is never asked for again.
+- **Failed operation:** a failed operation does not stop the cycle; the
+  remaining operations still run and the failure shows as unhealthy. The
+  exception is a one-shot run, which then exits with code 1.
+- **Restart:** a stop or crash resumes at the operation that was cut, and
+  that operation resumes from its own progress; a publish cut after its upload
+  only cleans.
+- **Short-term push:** delivery is at-least-once. Push progress
+  (`app_data/.push_cache`) is saved after each file whose rows are all
+  pushed, so a restart, even after a hard kill, sends again only the rows of
+  the file that was open (up to a whole 10,000-row batch or more). Consumers must upsert by key and tolerate re-sent rows.
+- **Kafka failures:** after `KAFKA_MAX_CONSECUTIVE_FAILURES` (3) failed pushes
+  in a row, also with a new producer, the process exits so Docker restarts it.
+- **Kaggle rate limit:** a Kaggle call answered 429 is retried up to 6 times,
+  waiting 30 s and up to 300 s.
+- **Re-download:** with `RE_DOWNLOAD_UNPARSED=true`, files the parser never
+  parsed are downloaded again before each scrape.
+- **Refused settings:** the start fails when `WHEN` is set in persist mode, or
+  when `OPERATION` has `api_update` or `reload_complete_api` with
+  `OUTPUT_DESTINATION=none`.
+- **Time zone:** every cycle checks that the clock is Israel time
+  (`Asia/Jerusalem`) and fails otherwise.
 
 ---
 
@@ -97,102 +162,75 @@ The checks run inside the fetcher: its health monitor thread (`HealthMonitor` in
 
 **Configuration:**
 - `APP_DATA_PATH` - Directory containing the heartbeat and health status files (default: `app_data`)
-- `HEALTHCHECK_MAX_AGE_SECONDS` - Maximum age for heartbeat before considering unhealthy (default: `300` seconds = 5 minutes)
-
-The health check integrates with the `HeartbeatManager` utility which the data processor updates during operations.
+- `HEALTHCHECK_MAX_AGE_SECONDS` - Longest time without progress before the monitor reports unhealthy (default: `3600` seconds)
 
 ---
 
-## Docker Run Examples
+## How it runs and ships
 
-### <a name="data-processing-example"></a>Data Processing Example
+### Docker build targets
+
+- **`dev`:** all dependencies, including dev tools.
+  `docker build --target dev -t supermarket-dev .`
+- **`testing`:** runs `python system_tests/main.py`, then `python -m pytest .`.
+  `docker build --target testing -t supermarket-testing . && docker run supermarket-testing`
+- **`data_processing`:** the fetcher (`python main.py`), published as
+  `erlichsefi/data-fetcher:<tag>`. The build argument `FETCHER_VERSION` sets
+  the version it reports.
+
+### Run locally
 
 ```bash
 docker run -d \
   --name supermarket-data-processor \
-  -e MONGODB_URI="mongodb://user:password@mongodb:27017/" \  # MongoDB connection string for short-term storage
-  -e KAGGLE_API_TOKEN="your_kaggle_api_token" \  # Kaggle API token from https://www.kaggle.com/settings (API section)
-  -e KAGGLE_DATASET_REMOTE_NAME="username/dataset-name" \  # Target Kaggle dataset (format: username/dataset-name)
-  -e APP_DATA_PATH="/app/app_data" \  # Directory for application data, logs, and heartbeat files
-  -e OUTPUT_DESTINATION="mongo" \  # Short-term storage destination (options: mongo, kafka, file, none)
-  -e NUM_OF_PROCESSES="5" \  # Number of parallel scraping/processing processes
-  -e ENABLED_SCRAPERS="VICTORY,COFIX" \  # Comma-separated list of scrapers to enable from il_supermarket_scarper.ScraperFactory (empty = all)
-  -e ENABLED_FILE_TYPES="PROMO_FILE,STORE_FILE,PRICE_FILE,PROMO_FULL_FILE,PRICE_FULL_FILE" \  # sublist of il_supermarket_scarper.FileTypesFilters
-  -e LIMIT="100" \  # Optional: Limit number of files to process (useful for testing)
-  -e WAIT_TIME_SECONDS="1800" \  # Seconds to wait between operation cycles (default: 1800 = 30 minutes)
-  -e STOP="EOD" \  # When to execute final operations (options: EOD = End of Day, NEVER)
-  -e REPEAT="FOREVER" \  # Whether to repeat the DAG (options: FOREVER, ONCE)
-  -e OPERATION="" \  # Optional: Execute specific operations only (comma-separated: scraping,api_update,publishing,clean_dump_files,clean_all_source_data, if not spesificed execute scraping,api_update,clean_dump_files at Stop on publishing,clean_all_source_data. `scraping` scrapes, parses and pushes each row to the short-term database as soon as it is parsed; `api_update` pushes the status files and any file the scraping push did not finish
-  -e WHEN="" \  # Optional, one-shot runs only (OPERATION or STOP_DAG_CONDITION=ONCE): the day to process (ISO format: 2024-01-01T00:00:00)
-  -e LOG_LEVEL="INFO" \  # Logging level (options: DEBUG, INFO, WARNING, ERROR)
-  -e HEALTHCHECK_MAX_AGE_SECONDS="300" \  # Maximum seconds before healthcheck fails (default: 300)
-  -v /path/to/app_data:/app/app_data \  # Mount volume for persistent data
-  supermarket-data-processor
+  -e KAGGLE_API_TOKEN \
+  -e KAGGLE_DATASET_REMOTE_NAME="username/dataset-name" \
+  -e APP_DATA_PATH="/app/app_data" \
+  -e OUTPUT_DESTINATION="none" \
+  -e ENABLED_SCRAPERS="VICTORY,COFIX" \
+  -e LIMIT="100" \
+  -e SECOND_TO_WAIT_BETWEEN_OPERATIONS="1800" \
+  -e EXEC_FINAL_OPERATIONS_CONDITION="EOD" \
+  -e STOP_DAG_CONDITION="NEVER" \
+  -v /path/to/app_data:/app/app_data \
+  erlichsefi/data-fetcher:latest
 ```
 
-**Common use cases:**
+Run once and exit: `-e STOP_DAG_CONDITION=ONCE -e EXEC_FINAL_OPERATIONS_CONDITION=ONCE`.
+Run one operation only: `-e OPERATION=scraping` (downloads the files and exits).
 
-**Run once and exit (for testing):**
-```bash
-docker run --rm \
-  -e REPEAT="ONCE" \
-  -e LIMIT="10" \
-  -e ENABLED_SCRAPERS="shufersal" \
-  # ... other env vars ...
-  supermarket-data-processor
-```
+The commented-out env file templates in `setup_local_env.sh` still use old
+names (`STOP`, `REPEAT`, `WAIT_TIME_SECONDS`, `LOG_LEVEL`), which the code
+does not read.
 
-**Execute specific operation only:**
-```bash
-docker run --rm \
-  -e OPERATION="scraping" \  # Only scrape, parse and push
-  # ... other env vars ...
-  supermarket-data-processor
-```
+### Tests
 
----
+- Unit tests: `python -m pytest .`
+- System test, as CI runs it: `./local_test.sh --incremental && ./system_tests.sh`
+  (or `--persist` for persist mode). It uses `docker-compose.ci.yml`, which
+  adds a MongoDB and publishes with `OUTPUT_DESTINATION=mongo` to the test
+  dataset `erlichsefi/test-super-dataset-2`.
+- On every PR, `system_test_pr.yml` runs both modes on the self-hosted `ci`
+  runner and compares memory and CPU with main (#184).
 
-## Development Setup
+### How a change reaches production
 
-Testing:
-```bash
-./run_test.sh
-```
+1. Merge to main. `release.yml` bumps the patch version, publishes the image
+   `erlichsefi/data-fetcher:v<version>`, then writes `VERSION`, tags and
+   creates the GitHub release.
+2. `release.yml` calls `deploy.yml`, which runs on the self-hosted
+   `production` runner: it waits until the fetcher is between cycles, stops
+   it, starts the new release in persist mode, rolls back if it is not healthy
+   within 10 minutes, starts Alloy, and after 5 minutes checks every
+   container again.
+3. `grafana_apply.yml` applies the dashboard and alert rules after the
+   release.
 
----
-
-## Environment Variables Reference
-
-### Required for Data Processing
-- `KAGGLE_API_TOKEN` - Kaggle API token (from https://www.kaggle.com/settings, API section)
-- `KAGGLE_DATASET_REMOTE_NAME` - Target Kaggle dataset (format: `username/dataset-name`)
-- `APP_DATA_PATH` - Application data directory
-- `MONGODB_URI` - MongoDB connection string, only with `OUTPUT_DESTINATION=mongo`
-
-### Optional Configuration
-- `NUM_OF_PROCESSES` - Parallel processes (default: 5); see [memory controls](#memory-controls)
-- `ENABLED_SCRAPERS` - Filter specific scrapers (comma-separated)
-- `ENABLED_FILE_TYPES` - Filter file types (comma-separated)
-- `OUTPUT_DESTINATION` - Short-term storage target: mongo/kafka/file/none (default in the code: mongo; in docker-compose.yml: none). `none` = no short-term database: publish to Kaggle only, the persist cycle skips `api_update` and needs no Mongo (production, #261); an `OPERATION` with `api_update`/`reload_complete_api` is refused. docker-compose.yml has no MongoDB service; docker-compose.ci.yml adds one for the system test
-- `LOG_LEVEL` - Logging level (default: WARNING)
-- `LIMIT` - Limit number of files to process
-- `RE_DOWNLOAD_UNPARSED` - Before scraping, ask the scraper to re-download files it downloaded that the parser never parsed (default: false). A file that keeps failing to parse is re-downloaded on every run. Set in production with the repository variable of the same name.
-- `WAIT_TIME_SECONDS` - Seconds between cycles (default: 1800)
-- `HEALTHCHECK_MAX_AGE_SECONDS` - Health check timeout (default: 300)
-- `FETCHER_STALL_EXIT_MINUTES` - Exit the process (so Docker restarts it) after this many minutes without progress, as the health monitor measures it (default: 120; `0` keeps the health status but never exits). See `docs/decisions/192-stall-watchdog.md`
-- `KAFKA_MAX_BATCH_SIZE` - Producer batch per partition in bytes (default: 1048576, capped at `KAFKA_MAX_REQUEST_SIZE`)
-- `KAFKA_LINGER_MS` - Producer linger (default: 0)
-- `KAFKA_COMPRESSION_TYPE` - `none` (default) or `gzip`; lz4/zstd also need the library on the consumer side
-- `KAFKA_ENABLE_IDEMPOTENCE` - Idempotent producer, so retries add no duplicates (default: true)
-- `KAFKA_MAX_PENDING_ROWS` - Streamed rows waiting for an ack before the push waits (default: 100000)
-
-### Memory controls
-`scraping` writes the downloaded files to `dumps/`, `converting` parses them into CSV files in `outputs/`, and `api_update` pushes the CSV files to the short-term database. Files move between the stages on disk, so memory is roughly the number of processes times the file each one is handling. Production values are set in `.github/workflows/deploy.yml` and can be overridden with repository variables of the same name.
-
-- `NUM_OF_PROCESSES` - Scraper pool size (default: 5).
-- `NUM_OF_PARSING_PROCESSES` - Parser pool size (default: `NUM_OF_PROCESSES`). Each process holds the file it is parsing.
-- `DATA_FETCHER_MEMORY_LIMIT` - `docker-compose.yml` memory limit of the data-fetcher container (default: 4G).
-
+Other workflows: `manual_clean.yml` (delete the dumps and all source data
+through `deploy.yml action=clean`), `clean.yml` (weekly Docker prune on the
+production machine), `daily_quality_gate.yml` (fails when a published quality
+indicator is under its limit), `dashboard_images.yml` (the charts above,
+hourly).
 
 ---
 
